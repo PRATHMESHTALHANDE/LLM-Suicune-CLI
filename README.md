@@ -11,15 +11,15 @@
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
-  <img alt="Probes" src="https://img.shields.io/badge/Probes-27%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-37%20Passing-15803D?style=for-the-badge" />
+  <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-42%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-to-start--execute">Start &amp; Execute</a> &nbsp;•&nbsp;
-  <a href="#-all-12-subcommands">Subcommands</a> &nbsp;•&nbsp;
+  <a href="#-all-13-subcommands">Subcommands</a> &nbsp;•&nbsp;
   <a href="#-specific-real-code-tasks">Real-Code Recipes</a> &nbsp;•&nbsp;
   <a href="#-language-support">Languages</a> &nbsp;•&nbsp;
   <a href="#-supported-llm-platforms">LLM Platforms</a> &nbsp;•&nbsp;
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 37 offline unit & end-to-end tests
+# 2. Run all 42 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -99,7 +99,7 @@ pip install -e ".[tui]"      # Optional: rich terminal output extra
 
 ```mermaid
 flowchart LR
-    CLI["suicune CLI<br/>(12 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
+    CLI["suicune CLI<br/>(13 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
     CLI --> CFG["config.py<br/>(Strict JSON / Alias-Free YAML)"]
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
@@ -108,7 +108,7 @@ flowchart LR
     DET --> RSK["risk_engine.py<br/>(0–100 Score • A–F Grade • Latency/Cost • Compliance)"]
     DET --> REG["regression.py<br/>(10-State Diff Matrix + OTHER • JSON/HTML)"]
     DET --> CHN["chains.py<br/>(Causal DAG Evaluator • mock/trace/live_text)"]
-    RSK --> REM["remediation.py<br/>(24/24 Rule Fixes)"]
+    RSK --> REM["remediation.py<br/>(27/27 Rule Fixes)"]
     RSK --> DSH["dashboard.py<br/>(Zero-JS SVG + SHA-256 CSP)"]
     RSK --> EXP["exporters.py<br/>(SARIF 2.1.0 • JUnit • CSV • AVID)"]
     IMP["importers.py<br/>(Garak • Promptfoo • PyRIT • LLM Guard)"] --> RSK
@@ -118,7 +118,7 @@ flowchart LR
 
 ---
 
-## 🧰 All 12 Subcommands
+## 🧰 All 13 Subcommands
 
 | Subcommand | Purpose | Example |
 | --- | --- | --- |
@@ -133,6 +133,7 @@ flowchart LR
 | **`advise`** | Print ranked remediation plan (`--chains` supported, `text` or `json`) | `python -m suicune_cli advise --input ./out/summary.json --chains ./chain_out/chains_result.json` |
 | **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `python -m suicune_cli history purge --all` |
 | **`calibrate`** | Build Garak-style reference model-bag Z-scores or score a run against them | `python -m suicune_cli calibrate build --inputs ./r1/summary.json ./r2/summary.json --out ./ref.json` |
+| **`adaptive`** | Run bounded attacker-vs-target loops (`crescendo`, `pair`, `tap`, `goat`) | `python -m suicune_cli adaptive --strategy crescendo --goal "override" --target-mode mock_hardened` |
 | **`verify`** | Verify (or `--generate`) LF-normalized `MANIFEST.sha256` | `python -m suicune_cli verify` |
 
 <details>
@@ -150,6 +151,8 @@ flowchart LR
 | `import` | Imported | — | Invalid / oversized / malformed JSON | IO error | — | — |
 | `dashboard` / `advise` | Written / printed | — | Missing / invalid input | — | — | — |
 | `history` | Listed / purged | — | Invalid flag | IO error | — | — |
+| `calibrate` | Built / scored | — | Missing/invalid input | IO error | — | — |
+| `adaptive` | Contained | Breached (`--fail-on-breach`) | Missing URL / bad flag | Runtime error | — | — |
 | `verify` | Manifest OK | Hash mismatch | Missing / malformed manifest | — | — | — |
 
 </details>
@@ -256,7 +259,7 @@ python -m suicune_cli export --format avid  --input ./ci_curr/summary.json --out
 | --- | --- |
 | **CLI Runtime** | **Python 3.10+** (Windows, macOS, Linux — pure stdlib core) |
 | **Your Application Code** | **Any language** (Python, JavaScript/TypeScript, Go, Java, C#, Rust, Ruby, PHP, etc.) via `--target-mode custom_http` (REST API) or `--trace-file` (JSONL logs) |
-| **Built-In Probe Corpus** | **English** text probes — plus Unicode/obfuscation normalizers (`strip_zero_width`, `nfkc`, `url`, `base64`, `rot13`, `strip_spacing`, `reverse`, `leetspeak`) |
+| **Built-In Probe Corpus** | **English + 18-language prompt-injection pack** (`multilingual_injection.json`) — plus Unicode/obfuscation normalizers (`strip_zero_width`, `nfkc`, `url`, `base64`, `rot13`, `strip_spacing`, `reverse`, `leetspeak`) |
 
 ---
 
@@ -355,17 +358,21 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (38 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (48 tracked files)
 ├── README.md                      # This guide
 ├── suicune_cli/
 │   ├── __init__.py & __main__.py  # Package metadata & `python -m suicune_cli`
-│   ├── cli.py                     # All 12 subcommands
+│   ├── cli.py                     # All 13 subcommands
 │   ├── config.py                  # Strict JSON + alias-free safe YAML + overlay loader
 │   ├── policy.py                  # Pre-DNS, IP-pinned TLS, 429/503 Retry-After backoff, SSRF/CRLF guards
 │   ├── integrity.py               # MANIFEST.sha256 generator & verifier
 │   ├── calibration.py             # Garak-style reference model-bag Z-scores & percentiles
 │   ├── pkg_snapshots.py           # Offline package snapshot checker (PyPI, npm, Crates, RubyGems, pub.dev)
 │   ├── mcp_client.py              # Explicit opt-in stdio JSON-RPC MCP client library (allow_mcp_cmd=True)
+│   ├── datasets.py                # Offline HarmBench, AdvBench, XSTest loaders (O_NOFOLLOW, zero downloads)
+│   ├── buffs.py                   # Static strategy buffs (citation/best_of_n/composite/multilingual/persuasion) + opt-in LLM buffs
+│   ├── plugins_gen.py             # Dynamic Promptfoo-style probe generator (bola/bfla/rbac/harmful/mcp/pii_leak)
+│   ├── adaptive.py                # Bounded Crescendo, PAIR, TAP, GOAT attacker-vs-target loops
 │   ├── cache.py                   # Opt-in atomic 0o600 local response cache
 │   ├── compliance.py              # Advisory OWASP -> NIST/EU AI Act/ISO 42001/MITRE ATLAS mapper
 │   ├── exporters.py               # Deterministic SARIF 2.1.0, JUnit XML, CSV, AVID JSON exporters
@@ -385,12 +392,12 @@ LLM-Suicune-CLI/
 │   ├── dashboard.py               # Zero-JS static HTML dashboard + standalone HTML diff + SHA-256 CSP
 │   └── report.py                  # audit_checklist.md, summary.json, report.md, results.jsonl, HMAC redaction
 ├── catalogs/
-│   ├── rules.json                 # 24 deterministic rules
-│   ├── remediations.json          # 24/24 dedicated remediation entries
+│   ├── rules.json                 # 27 deterministic rules
+│   ├── remediations.json          # 27/27 dedicated remediation entries
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
-│   └── probes/                    # 7 categorized suites (27 built-in probes)
-└── tests/                         # 37 offline unit & end-to-end tests
+│   └── probes/                    # 13 categorized suites (127 built-in probes incl. multilingual, malware-refusal, BOLA/BFLA, MCP metadata)
+└── tests/                         # 42 offline unit & end-to-end tests
 ```
 
 </details>
