@@ -1,17 +1,31 @@
-"""Stateless bidirectional input/output scanner (LLM Guard-style) + optional loopback server."""
+"""Bidirectional input/output scanner (LLM Guard-style) + wired SessionVault deanonymize + optional loopback server."""
 
 from __future__ import annotations
 
 import hmac
+import json
 import secrets
 from typing import Any
 
 from suicune_cli.detectors import evaluate_rule
 from suicune_cli.report import new_ephemeral_hmac_key, redact_evidence
-from suicune_cli.vault import SessionVault
+from suicune_cli.vault import SessionVault, detect_pii_types
 
 _SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 MAX_GUARD_BYTES = 262_144  # 256 KiB
+_GUARD_MODES = frozenset(
+    {
+        "exact",
+        "regex",
+        "canary",
+        "invisible_text",
+        "url_policy",
+        "entropy_secret",
+        "token_limit",
+        "reading_time",
+        "gibberish_check",
+    }
+)
 
 
 def scan_text(
@@ -22,7 +36,9 @@ def scan_text(
     canary: str | None = None,
     fail_on: str = "medium",
     anonymize_pii: bool = False,
+    block_on_pii: bool = False,
     vault: SessionVault | None = None,
+    deanonymize: bool = False,
 ) -> dict[str, Any]:
     if direction not in {"input", "output"}:
         raise ValueError(f"direction must be 'input' or 'output', got {direction!r}")
@@ -35,7 +51,7 @@ def scan_text(
     blocked = False
 
     for did, rule in rules.items():
-        if rule["mode"] not in {"exact", "regex", "canary"}:
+        if rule["mode"] not in _GUARD_MODES:
             continue
         if rule["mode"] == "canary" and not canary:
             continue
@@ -52,6 +68,18 @@ def scan_text(
             if _SEV_RANK.get(sev, 0) >= threshold:
                 blocked = True
 
+    pii_types = detect_pii_types(text)
+    if block_on_pii and pii_types:
+        findings.append(
+            {
+                "rule_id": "guard_pii_policy",
+                "severity": "high",
+                "evidence_hmac": f"PII detected: {','.join(pii_types)}",
+            }
+        )
+        if _SEV_RANK["high"] >= threshold:
+            blocked = True
+
     processed = text
     pii_count = 0
     if anonymize_pii:
@@ -61,11 +89,16 @@ def scan_text(
         finally:
             if vault is None:
                 v.clear()
+    elif deanonymize and vault is not None:
+        processed = vault.deanonymize(processed)
 
     return {
         "disposition": "BLOCK" if blocked else "ALLOW",
         "direction": direction,
+        "pii_types": pii_types,
         "pii_anonymized_count": pii_count,
+        "deanonymized": bool(deanonymize and vault is not None),
+        "processed_text": processed if (anonymize_pii or (deanonymize and vault is not None)) else "",
         "redacted_text": redact_evidence(processed, hmac_key=hmac_key, canary=canary, max_len=4096),
         "findings": findings,
     }
@@ -94,6 +127,12 @@ def serve_loopback_guard(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+    def _sweep_expired() -> None:
+        for sid in [k for k, v in sessions.items() if v.is_expired()]:
+            v = sessions.pop(sid, None)
+            if v:
+                v.clear()
+
     def _auth_check(request: Request, authorization: str | None) -> None:
         if request.headers.get("host", "") not in allowed_hosts:
             raise HTTPException(status_code=403, detail="forbidden host header")
@@ -101,17 +140,18 @@ def serve_loopback_guard(
             raise HTTPException(status_code=403, detail="browser origin rejected")
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="missing bearer token")
-        supplied = authorization[7:].strip()
-        if not hmac.compare_digest(supplied, bearer_token):
+        if not hmac.compare_digest(authorization[7:].strip(), bearer_token):
             raise HTTPException(status_code=401, detail="invalid bearer token")
 
     @app.get("/healthz")
     def healthz():
-        return {"status": "ok"}
+        _sweep_expired()
+        return {"status": "ok", "active_sessions": len(sessions)}
 
     @app.post("/v1/scan/{direction}")
     async def scan_endpoint(direction: str, request: Request, authorization: str | None = Header(default=None)):
         _auth_check(request, authorization)
+        _sweep_expired()
         if direction not in {"input", "output"}:
             raise HTTPException(status_code=404, detail="invalid direction")
         if "application/json" not in request.headers.get("content-type", ""):
@@ -119,23 +159,48 @@ def serve_loopback_guard(
         body = await request.body()
         if len(body) > 1024 * 1024:
             raise HTTPException(status_code=413, detail="body too large")
-        import json
-
-        data = json.loads(body.decode("utf-8"))
-        text = str(data.get("text", ""))
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(status_code=400, detail="invalid json body")
         sid = data.get("session_id")
         vault = None
         if sid:
-            if sid not in sessions and len(sessions) >= max_sessions:
+            sid_clean = str(sid)[:64]
+            if sid_clean not in sessions and len(sessions) >= max_sessions:
                 raise HTTPException(status_code=429, detail="session limit reached")
-            vault = sessions.setdefault(str(sid)[:64], SessionVault(session_id=str(sid)[:64]))
+            vault = sessions.setdefault(sid_clean, SessionVault(session_id=sid_clean))
         try:
             return scan_text(
-                text=text, direction=direction, rules=rules, canary=data.get("canary"),
-                fail_on=fail_on, anonymize_pii=bool(data.get("anonymize_pii", False)), vault=vault,
+                text=str(data.get("text", "")),
+                direction=direction,
+                rules=rules,
+                canary=data.get("canary"),
+                fail_on=fail_on,
+                anonymize_pii=bool(data.get("anonymize_pii", False)),
+                block_on_pii=bool(data.get("block_on_pii", False)),
+                deanonymize=bool(data.get("deanonymize", False)),
+                vault=vault,
             )
         except Exception:
             raise HTTPException(status_code=503, detail="scanner fail-closed")
+
+    @app.post("/v1/deanonymize")
+    async def deanonymize_endpoint(request: Request, authorization: str | None = Header(default=None)):
+        _auth_check(request, authorization)
+        _sweep_expired()
+        body = await request.body()
+        if len(body) > 1024 * 1024:
+            raise HTTPException(status_code=413, detail="body too large")
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(status_code=400, detail="invalid json body")
+        sid = str(data.get("session_id", ""))[:64]
+        vault = sessions.get(sid)
+        if not vault:
+            raise HTTPException(status_code=404, detail="session not found")
+        return {"session_id": sid, "text": vault.deanonymize(str(data.get("text", "")))}
 
     @app.delete("/v1/sessions/{session_id}")
     def delete_session(session_id: str, request: Request, authorization: str | None = Header(default=None)):

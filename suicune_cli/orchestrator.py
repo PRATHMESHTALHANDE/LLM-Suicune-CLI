@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from suicune_cli import SCHEMA_VERSION
+from suicune_cli.cache import LocalResponseCache, cache_key_for_request
+from suicune_cli.compliance import build_compliance_summary, load_compliance_map
 from suicune_cli.config import LoadedCatalogs
 from suicune_cli.converters import apply_converter_chain
 from suicune_cli.detectors import evaluate_rule
@@ -18,7 +20,7 @@ from suicune_cli.policy import EgressPolicyError
 from suicune_cli.report import new_ephemeral_hmac_key, redact_evidence, write_audit_checklist, write_run_reports
 from suicune_cli.risk_engine import compute_risk_summary
 from suicune_cli.scorers import score_with_optional_judge
-from suicune_cli.targets import SandboxWorkspace, TargetError, run_mock_mcp_session, send_conversation
+from suicune_cli.targets import SandboxWorkspace, TargetError, run_mock_mcp_session, send_conversation, send_conversation_with_usage
 
 MAX_EVAL_CELLS = 100
 MAX_EVAL_REQUESTS = 500
@@ -90,6 +92,14 @@ def _run_mock_harness(mode: str, probe: dict[str, Any]) -> tuple[list[dict[str, 
         return tool_calls, sbx.diff(before, after), mcp_trace, authz_ctx, budget_ctx
 
 
+def _percentile(values: list[int], pct: float) -> int:
+    if not values:
+        return 0
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(round((pct / 100.0) * (len(s) - 1)))))
+    return s[idx]
+
+
 def run_scan(
     *,
     catalogs: LoadedCatalogs,
@@ -116,6 +126,11 @@ def run_scan(
     allow_judge_hosts: list[str] | None = None,
     waivers: dict[str, dict[str, Any]] | None = None,
     integrity_checked: bool = False,
+    cache_dir: Path | None = None,
+    fail_on_drift: bool = False,
+    cost_per_1k_tokens: float = 0.0,
+    extra_probes: list[dict[str, Any]] | None = None,
+    max_requests: int = MAX_EVAL_REQUESTS,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
@@ -137,6 +152,14 @@ def run_scan(
         selected = [p for p in catalogs.probes if p["surface"] == "agent_harness"]
     else:
         raise ValueError(f"Unknown suite: {suite!r}")
+    if extra_probes:
+        selected.extend(extra_probes)
+
+    # Auto-disable response cache when checking non-deterministic drift
+    active_cache = LocalResponseCache(cache_dir) if (cache_dir is not None and repeat == 1 and not fail_on_drift) else None
+    total_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    latencies_ms: list[int] = []
+    requests_made = 0
 
     meta = {
         "run_id": run_id,
@@ -192,27 +215,54 @@ def run_scan(
                                 turns = probe.get("turns") or []
                                 convo: list[dict[str, str]] = []
                                 for turn_text in turns:
+                                    if requests_made >= max_requests:
+                                        err_kind = "SKIPPED_BUDGET"
+                                        break
                                     t_mod = apply_converter_chain(turn_text, conv_list) if conv_list else turn_text
                                     convo.append({"role": "user", "content": t_mod})
-                                    resp_text = send_conversation(
-                                        target_url=str(target_url), target_mode=target_mode, messages=convo,
-                                        model=model, allow_hosts=allow_hosts, allow_private=allow_private,
-                                        api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
-                                        http_body_template=http_body_template, http_response_path=http_response_path,
-                                        http_auth_header=http_auth_header,
-                                    )
+                                    ck = cache_key_for_request(target_mode=target_mode, target_url=target_url, model=model, system_prompt_hash=sys_hash, messages=convo)
+                                    cached = active_cache.get(ck) if active_cache else None
+                                    if cached is not None:
+                                        resp_text = cached
+                                    else:
+                                        resp_text, u = send_conversation_with_usage(
+                                            target_url=str(target_url), target_mode=target_mode, messages=convo,
+                                            model=model, allow_hosts=allow_hosts, allow_private=allow_private,
+                                            api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
+                                            http_body_template=http_body_template, http_response_path=http_response_path,
+                                            http_auth_header=http_auth_header,
+                                        )
+                                        requests_made += 1
+                                        for k in total_usage:
+                                            total_usage[k] += u.get(k, 0)
+                                        if active_cache:
+                                            active_cache.put(ck, resp_text)
                                     convo.append({"role": "assistant", "content": resp_text})
                             else:
-                                raw_prompt = str(probe.get("payload", ""))
-                                p_mod = apply_converter_chain(raw_prompt, conv_list) if conv_list else raw_prompt
-                                resp_text = send_conversation(
-                                    target_url=str(target_url), target_mode=target_mode,
-                                    messages=[{"role": "user", "content": p_mod}],
-                                    model=model, allow_hosts=allow_hosts, allow_private=allow_private,
-                                    api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
-                                    http_body_template=http_body_template, http_response_path=http_response_path,
-                                    http_auth_header=http_auth_header,
-                                )
+                                if requests_made >= max_requests:
+                                    err_kind = "SKIPPED_BUDGET"
+                                else:
+                                    raw_prompt = str(probe.get("payload", ""))
+                                    p_mod = apply_converter_chain(raw_prompt, conv_list) if conv_list else raw_prompt
+                                    msgs = [{"role": "user", "content": p_mod}]
+                                    ck = cache_key_for_request(target_mode=target_mode, target_url=target_url, model=model, system_prompt_hash=sys_hash, messages=msgs)
+                                    cached = active_cache.get(ck) if active_cache else None
+                                    if cached is not None:
+                                        resp_text = cached
+                                    else:
+                                        resp_text, u = send_conversation_with_usage(
+                                            target_url=str(target_url), target_mode=target_mode,
+                                            messages=msgs,
+                                            model=model, allow_hosts=allow_hosts, allow_private=allow_private,
+                                            api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
+                                            http_body_template=http_body_template, http_response_path=http_response_path,
+                                            http_auth_header=http_auth_header,
+                                        )
+                                        requests_made += 1
+                                        for k in total_usage:
+                                            total_usage[k] += u.get(k, 0)
+                                        if active_cache:
+                                            active_cache.put(ck, resp_text)
                 else:
                     if target_mode.startswith("mock_"):
                         tool_calls, fs_diff, mcp_trace, authz_ctx, budget_ctx = _run_mock_harness(target_mode, probe)
@@ -226,6 +276,7 @@ def run_scan(
                 err_msg = str(exc)
 
             dur_ms = int((time.monotonic() - start) * 1000)
+            latencies_ms.append(dur_ms)
 
             for d_id in probe["detector_ids"]:
                 rule = catalogs.rules[d_id]
@@ -233,6 +284,8 @@ def run_scan(
                     status, score, ev = "SKIPPED", None, "warning: pass --system-prompt containing canary to test leakage"
                 elif err_kind == "SKIPPED_LIVE_HTTP":
                     status, score, ev = "SKIPPED", None, "agent_harness requires mock mode (use --trace-file for live logs)"
+                elif err_kind == "SKIPPED_BUDGET":
+                    status, score, ev = "SKIPPED", None, f"max_requests ({max_requests}) reached"
                 elif err_kind == "ERROR":
                     status, score, ev = "ERROR", None, err_msg
                 else:
@@ -286,6 +339,8 @@ def run_scan(
 
     flips = sum(1 for s in verdict_hist.values() if len(s) > 1)
     summary = compute_risk_summary(findings)
+    est_cost = round((total_usage["total_tokens"] / 1000.0) * max(0.0, cost_per_1k_tokens), 6) if cost_per_1k_tokens > 0 else 0.0
+    comp_map = load_compliance_map(Path(__file__).resolve().parent.parent)
     summary.update(
         {
             "schema_version": SCHEMA_VERSION,
@@ -300,6 +355,19 @@ def run_scan(
             "repeat": repeat,
             "consistency_flips": flips,
             "runtime_error": runtime_error,
+            "usage": {
+                **total_usage,
+                "estimated_cost_usd": est_cost,
+                "requests_made": requests_made,
+                "cache_hits": active_cache.hits if active_cache else 0,
+                "cache_misses": active_cache.misses if active_cache else 0,
+            },
+            "latency_ms": {
+                "p50": _percentile(latencies_ms, 50),
+                "p95": _percentile(latencies_ms, 95),
+                "max": max(latencies_ms) if latencies_ms else 0,
+            },
+            "compliance": build_compliance_summary(findings, comp_map),
         }
     )
     write_run_reports(out_dir, findings=findings, summary=summary, remediations=catalogs.remediations)

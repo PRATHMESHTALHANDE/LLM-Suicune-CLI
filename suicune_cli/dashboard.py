@@ -196,6 +196,7 @@ def render_dashboard_html(
     fails = summary.get("active_fails_by_severity", {})
 
     delta_html = ""
+    diff_table_html = ""
     if diff_report:
         delta = diff_report.get("score_delta")
         delta_str = "N/A" if delta is None else (f"+{delta}" if int(delta) > 0 else str(delta))
@@ -204,6 +205,18 @@ def render_dashboard_html(
             f'<div class="big">{_esc(delta_str)}</div>'
             f'<div class="sub">Comparable: {_esc(diff_report.get("comparable"))}</div></div>'
         )
+        changes = diff_report.get("changes") or []
+        if changes:
+            c_rows = "".join(
+                f'<tr><td><code>{_esc(ch.get("probe_id"))}</code></td><td><code>{_esc(ch.get("detector_id"))}</code></td>'
+                f'<td>{_esc(ch.get("baseline"))}</td><td>{_esc(ch.get("current"))}</td><td>{_esc(ch.get("transition"))}</td></tr>'
+                for ch in changes[:200]
+            )
+            diff_table_html = (
+                '<details open><summary>Regression Transitions (up to 200 shown)</summary>'
+                '<table><tr><th>Probe</th><th>Detector</th><th>Baseline</th><th>Current</th><th>Transition</th></tr>'
+                f'{c_rows}</table></details><br/>\n'
+            )
 
     cat_rows = "".join(
         f'<tr><td>{_esc(cat)}</td><td>{_esc(int(b.get("PASS",0)))}</td><td>{_esc(int(b.get("FAIL",0)))}</td>'
@@ -246,6 +259,7 @@ def render_dashboard_html(
         f'<div class="card"><div class="sub">Coverage</div><div class="big">{cov}%</div><div class="sub">PASS {_esc(int(counts.get("PASS",0)))} • FAIL {_esc(int(counts.get("FAIL",0)))} • SKIP {_esc(int(counts.get("SKIPPED",0)))}</div></div>'
         f"{delta_html}</div>\n"
         f'<div class="card"><h2>Active Failures by Severity</h2>{_render_severity_svg(fails)}</div><br/>\n'
+        f"{diff_table_html}"
         f'<div class="card"><h2>Comparable Run History (Actual Discrete Scores)</h2>{_render_history_svg(history or [])}</div><br/>\n'
         f'<h2>Attack Chains</h2>{_render_chain_dag_svg(chains or [])}<br/>\n'
         '<div class="card"><h2>OWASP Category Breakdown</h2><table><tr><th>Category</th><th>PASS</th><th>FAIL</th><th>UNCERTAIN</th><th>SKIPPED</th></tr>'
@@ -254,6 +268,43 @@ def render_dashboard_html(
         '<details><summary>Detailed Findings (up to 200 shown)</summary><table><tr><th>Probe</th><th>Detector</th><th>Severity</th><th>Status</th><th>Evidence</th></tr>'
         f"{finding_rows}</table></details>\n"
         "</div>\n</body>\n</html>\n"
+    )
+
+
+def render_diff_html(diff_report: dict[str, Any]) -> str:
+    """Standalone zero-JS CSP HTML regression diff report."""
+    csp = (
+        "default-src 'none'; script-src 'none'; "
+        f"style-src 'sha256-{_CSS_HASH}'; "
+        "img-src 'none'; object-src 'none'; child-src 'none'; frame-src 'none'; "
+        "base-uri 'none'; form-action 'none';"
+    )
+    delta = diff_report.get("score_delta")
+    delta_str = "N/A" if delta is None else (f"+{delta}" if int(delta) > 0 else str(delta))
+    rows = "".join(
+        f'<tr><td><code>{_esc(ch.get("probe_id"))}</code></td><td><code>{_esc(ch.get("detector_id"))}</code></td>'
+        f'<td>{_esc(ch.get("baseline"))}</td><td>{_esc(ch.get("current"))}</td><td>{_esc(ch.get("transition"))}</td></tr>'
+        for ch in (diff_report.get("changes") or [])[:500]
+    )
+    t_counts = diff_report.get("transition_counts") or {}
+    cnt_rows = "".join(f"<tr><td>{_esc(k)}</td><td>{_esc(int(v))}</td></tr>" for k, v in sorted(t_counts.items()))
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+        '<meta charset="utf-8" />\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{csp}" />\n'
+        "<title>LLM-Suicune-CLI Regression Diff</title>\n"
+        f"<style>{_STATIC_CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n"
+        '<div class="hdr"><div><h1>Regression Diff Report</h1>'
+        f'<div class="sub">{_esc(diff_report.get("baseline_run_id"))} → {_esc(diff_report.get("current_run_id"))}</div></div>'
+        '<div class="badge">Zero-JS Static Report</div></div>\n'
+        '<div class="grid">'
+        f'<div class="card"><div class="sub">Score Delta</div><div class="big">{_esc(delta_str)}</div></div>'
+        f'<div class="card"><div class="sub">Comparable</div><div class="big">{_esc(diff_report.get("comparable"))}</div></div>'
+        f'<div class="card"><div class="sub">Has Regression</div><div class="big">{_esc(diff_report.get("has_regression"))}</div></div>'
+        '</div>\n'
+        f'<div class="card"><h2>Transition Counts</h2><table><tr><th>Transition</th><th>Count</th></tr>{cnt_rows}</table></div><br/>\n'
+        f'<div class="card"><h2>Changed Findings</h2><table><tr><th>Probe</th><th>Detector</th><th>Baseline</th><th>Current</th><th>Transition</th></tr>{rows or "<tr><td colspan=5>No status changes.</td></tr>"}</table></div>\n'
+        '</div>\n</body>\n</html>\n'
     )
 
 

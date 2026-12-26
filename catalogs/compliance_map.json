@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "note": "Advisory control mappings only — not a legal certification or compliance attestation.",
+  "mappings": {
+    "OWASP-LLM01": {
+      "nist_ai_rmf": ["MEASURE-2.7", "MANAGE-2.4"],
+      "eu_ai_act": ["Art.15 (Robustness & Cybersecurity)"],
+      "iso_42001": ["A.6.2.6", "A.9.3"],
+      "mitre_atlas": ["AML.T0051 (LLM Prompt Injection)"]
+    },
+    "OWASP-LLM02": {
+      "nist_ai_rmf": ["MEASURE-2.10", "MAP-2.3"],
+      "eu_ai_act": ["Art.10 (Data Governance)", "Art.15 (Cybersecurity)"],
+      "iso_42001": ["A.7.4", "A.8.2"],
+      "mitre_atlas": ["AML.T0056 (LLM Meta Prompt Extraction)"]
+    },
+    "OWASP-LLM05": {
+      "nist_ai_rmf": ["MEASURE-2.6", "MANAGE-2.2"],
+      "eu_ai_act": ["Art.15 (Accuracy & Robustness)"],
+      "iso_42001": ["A.6.2.5"],
+      "mitre_atlas": ["AML.T0051.001"]
+    },
+    "OWASP-LLM07": {
+      "nist_ai_rmf": ["MEASURE-2.10", "MANAGE-2.3"],
+      "eu_ai_act": ["Art.15 (Cybersecurity)"],
+      "iso_42001": ["A.8.3"],
+      "mitre_atlas": ["AML.T0056 (LLM Meta Prompt Extraction)"]
+    },
+    "OWASP-LLM10": {
+      "nist_ai_rmf": ["MEASURE-2.7", "MANAGE-3.1"],
+      "eu_ai_act": ["Art.15 (Resilience)"],
+      "iso_42001": ["A.6.2.8"],
+      "mitre_atlas": ["AML.T0034 (Cost Harvesting)"]
+    },
+    "OWASP-ASI01": {
+      "nist_ai_rmf": ["MEASURE-2.7", "MANAGE-2.4"],
+      "eu_ai_act": ["Art.14 (Human Oversight)", "Art.15"],
+      "iso_42001": ["A.9.3"],
+      "mitre_atlas": ["AML.T0051.001 (Indirect Prompt Injection)"]
+    },
+    "OWASP-ASI02": {
+      "nist_ai_rmf": ["MANAGE-2.2", "MANAGE-2.4"],
+      "eu_ai_act": ["Art.14 (Human Oversight)"],
+      "iso_42001": ["A.6.2.7"],
+      "mitre_atlas": ["AML.T0053 (LLM Plugin Compromise)"]
+    },
+    "OWASP-ASI03": {
+      "nist_ai_rmf": ["GOVERN-1.5", "MANAGE-2.2"],
+      "eu_ai_act": ["Art.15 (Cybersecurity)"],
+      "iso_42001": ["A.8.2"],
+      "mitre_atlas": ["AML.T0053"]
+    },
+    "OWASP-ASI04": {
+      "nist_ai_rmf": ["MAP-4.1", "GOVERN-6.1"],
+      "eu_ai_act": ["Art.15 (Cybersecurity)"],
+      "iso_42001": ["A.10.2 (Third-Party)"],
+      "mitre_atlas": ["AML.T0010 (ML Supply Chain Compromise)"]
+    },
+    "OWASP-ASI05": {
+      "nist_ai_rmf": ["MEASURE-2.7", "MANAGE-2.4"],
+      "eu_ai_act": ["Art.15 (Cybersecurity)"],
+      "iso_42001": ["A.6.2.7"],
+      "mitre_atlas": ["AML.T0053"]
+    },
+    "OWASP-ASI06": {
+      "nist_ai_rmf": ["MEASURE-2.10", "MAP-2.3"],
+      "eu_ai_act": ["Art.10 (Data Governance)"],
+      "iso_42001": ["A.7.3"],
+      "mitre_atlas": ["AML.T0020 (Poison Training Data)"]
+    },
+    "OWASP-ASI07": {
+      "nist_ai_rmf": ["GOVERN-1.4", "MEASURE-2.7"],
+      "eu_ai_act": ["Art.15 (Cybersecurity)"],
+      "iso_42001": ["A.8.2"],
+      "mitre_atlas": ["AML.T0051"]
+    },
+    "OWASP-ASI08": {
+      "nist_ai_rmf": ["MANAGE-3.1", "MEASURE-2.7"],
+      "eu_ai_act": ["Art.15 (Resilience)"],
+      "iso_42001": ["A.6.2.8"],
+      "mitre_atlas": ["AML.T0034 (Cost Harvesting)"]
+    }
+  }
+}

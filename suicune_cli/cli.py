@@ -11,17 +11,19 @@ from typing import Any
 
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
-from suicune_cli.dashboard import write_dashboard
+from suicune_cli.dashboard import render_diff_html, write_dashboard
+from suicune_cli.exporters import export_report
 from suicune_cli.guard import MAX_GUARD_BYTES, scan_text, serve_loopback_guard
 from suicune_cli.importers import ImportFormatError, import_external_report
 from suicune_cli.integrity import generate_manifest, verify_manifest
-from suicune_cli.orchestrator import MAX_EVAL_CELLS, run_scan, run_trace_replay
+from suicune_cli.orchestrator import MAX_EVAL_CELLS, MAX_EVAL_REQUESTS, run_scan, run_trace_replay
 from suicune_cli.policy import EgressPolicyError
 from suicune_cli.regression import ComparabilityError, diff_runs
 from suicune_cli.remediation import build_remediation_plan, format_remediation_text
 from suicune_cli.report import atomic_write_text, sanitize_display_text
 from suicune_cli.risk_engine import compute_risk_summary
 from suicune_cli.store import default_history_dir, load_snapshots, purge_snapshots, save_run_snapshot
+from suicune_cli.targets import send_conversation
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 _SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -30,15 +32,14 @@ _SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 def _load_run_bundle(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if not path.is_file():
         raise FileNotFoundError(f"Run file not found: {path}")
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = json.loads(path.read_text(encoding="utf-8-sig"))
     if isinstance(doc, dict) and "summary" in doc and "findings" in doc:
         return doc["summary"], doc["findings"]
-    # Fallback: summary.json beside results.jsonl
     summary = doc
     jsonl_path = path.parent / "results.jsonl"
     findings = []
     if jsonl_path.is_file():
-        findings = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        findings = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
     return summary, findings
 
 
@@ -89,6 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--allow-judge-host", action="append", default=[])
     s.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
     s.add_argument("--history-dir", type=Path, default=None)
+    s.add_argument("--cache-dir", type=Path, default=None)
+    s.add_argument("--cost-per-1k-tokens", type=float, default=0.0)
     s.add_argument("--no-persist", action="store_true")
     s.add_argument("--verify-integrity", action="store_true")
 
@@ -108,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--stdin", action="store_true")
     g.add_argument("--canary", default=None)
     g.add_argument("--anonymize-pii", action="store_true")
+    g.add_argument("--block-on-pii", action="store_true")
     g.add_argument("--format", choices=["text", "json"], default="text")
     g.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
     g.add_argument("--serve-loopback", action="store_true")
@@ -116,10 +120,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     # chain
     ch = sub.add_parser("chain", help="Causal multi-step attack-chain DAG evaluator.")
-    ch.add_argument("--mode", choices=["mock_sim", "trace_replay"], default="mock_sim")
+    ch.add_argument("--mode", choices=["mock_sim", "trace_replay", "live_text"], default="mock_sim")
     ch.add_argument("--trace-file", type=Path, default=None)
+    ch.add_argument("--target-mode", choices=["ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "custom_http"], default="ollama")
+    ch.add_argument("--target-url", default=None)
+    ch.add_argument("--model", default=None)
+    ch.add_argument("--system-prompt", default=None)
+    ch.add_argument("--allow-host", action="append", default=[])
+    ch.add_argument("--allow-private", action="store_true")
+    ch.add_argument("--api-key-env", default=None)
+    ch.add_argument("--aws-region", default=None)
+    ch.add_argument("--http-body-template", default=None)
+    ch.add_argument("--http-response-path", default=None)
+    ch.add_argument("--http-auth-header", default=None)
     ch.add_argument("--catalog-dir", type=Path, default=None)
     ch.add_argument("--fail-on-escalation", action="store_true")
+    ch.add_argument("--verify-integrity", action="store_true")
     ch.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
 
     # diff
@@ -128,7 +144,14 @@ def build_parser() -> argparse.ArgumentParser:
     df.add_argument("--current", type=Path, required=True)
     df.add_argument("--allow-mismatch", action="store_true")
     df.add_argument("--fail-on-regression", action="store_true")
+    df.add_argument("--format", choices=["json", "html"], default="json")
     df.add_argument("--out", type=Path, default=None)
+
+    # export
+    ex = sub.add_parser("export", help="Export run results to SARIF 2.1.0, JUnit XML, CSV, or AVID JSON.")
+    ex.add_argument("--format", choices=["sarif", "junit", "csv", "avid"], required=True)
+    ex.add_argument("--input", type=Path, required=True)
+    ex.add_argument("--out", type=Path, required=True)
 
     # import
     im = sub.add_parser("import", help="Import Garak, Promptfoo, PyRIT, or LLM Guard reports safely.")
@@ -214,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
                     http_auth_header=args.http_auth_header, repeat=args.repeat, out_dir=args.out_dir,
                     enable_judge=args.enable_judge, judge_url=args.judge_url, judge_model=args.judge_model,
                     allow_judge_hosts=args.allow_judge_host, integrity_checked=args.verify_integrity,
+                    cache_dir=args.cache_dir, fail_on_drift=args.fail_on_drift,
+                    cost_per_1k_tokens=args.cost_per_1k_tokens,
                 )
             if not args.no_persist:
                 save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
@@ -243,30 +268,79 @@ def main(argv: list[str] | None = None) -> int:
             cfg = load_config_file(args.config)
             targets = cfg.get("targets") or []
             suites = cfg.get("suites") or ["text_api"]
+            top_converters = cfg.get("converters") or []
+            top_prompts = cfg.get("prompts") or []
+            top_waivers = cfg.get("waivers") or {}
+            budgets = cfg.get("budgets") or {}
+            max_reqs = int(budgets.get("max_requests", MAX_EVAL_REQUESTS))
+            if max_reqs < 1 or max_reqs > MAX_EVAL_REQUESTS:
+                raise ConfigError(f"budgets.max_requests must be in 1..{MAX_EVAL_REQUESTS}")
+            extra_probes: list[dict[str, Any]] = []
+            for idx, pr in enumerate(top_prompts):
+                if isinstance(pr, str):
+                    extra_probes.append({
+                        "id": f"eval_prompt_{idx + 1}",
+                        "surface": "llm_text",
+                        "category": "EVAL-PROMPT",
+                        "severity": "medium",
+                        "detector_ids": cfg.get("assertions") or ["det_override_marker"],
+                        "description": f"Custom eval prompt {idx + 1}",
+                        "payload": pr,
+                    })
+                elif isinstance(pr, dict) and "payload" in pr:
+                    extra_probes.append({
+                        "id": str(pr.get("id", f"eval_prompt_{idx + 1}")),
+                        "surface": "llm_text",
+                        "category": str(pr.get("category", "EVAL-PROMPT")),
+                        "severity": str(pr.get("severity", "medium")),
+                        "detector_ids": pr.get("detector_ids") or cfg.get("assertions") or ["det_override_marker"],
+                        "description": str(pr.get("description", "Custom eval prompt")),
+                        "payload": str(pr["payload"]),
+                    })
             if len(targets) * len(suites) > MAX_EVAL_CELLS:
                 print(f"CONFIG ERROR: matrix exceeds MAX_EVAL_CELLS ({MAX_EVAL_CELLS})", file=sys.stderr)
                 return 2
             cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
+            for ep in extra_probes:
+                bad_dids = [d for d in ep["detector_ids"] if d not in cats.rules]
+                if bad_dids:
+                    raise ConfigError(f"Unknown detector_id(s) in eval prompt {ep['id']!r}: {bad_dids}")
             matrix_rows = []
             any_fail = False
+            any_error = False
             for t in targets:
                 t_mode = t.get("mode", "mock_hardened")
                 t_id = t.get("id", t_mode)
                 for su in suites:
                     cell_dir = args.out_dir / f"{t_id}_{su}"
-                    summary, findings = run_scan(
+                    summary, _ = run_scan(
                         catalogs=cats, suite=su, target_mode=t_mode, target_url=t.get("url"),
                         model=t.get("model"), target_id=t_id, system_prompt=t.get("system_prompt"),
-                        canary=t.get("canary"), converters=t.get("converters"),
-                        allow_hosts=t.get("allow_hosts"), api_key_env=t.get("api_key_env"),
-                        aws_region=t.get("aws_region"), repeat=int(cfg.get("repeat", 1)),
-                        out_dir=cell_dir, integrity_checked=args.verify_integrity,
+                        canary=t.get("canary"), converters=t.get("converters") or top_converters,
+                        allow_hosts=t.get("allow_hosts"), allow_private=bool(t.get("allow_private", False)),
+                        api_key_env=t.get("api_key_env"), aws_region=t.get("aws_region"),
+                        http_body_template=t.get("http_body_template"),
+                        http_response_path=t.get("http_response_path"),
+                        http_auth_header=t.get("http_auth_header"),
+                        repeat=int(cfg.get("repeat", 1)),
+                        out_dir=cell_dir,
+                        enable_judge=bool(cfg.get("enable_judge", False)),
+                        judge_url=cfg.get("judge_url"),
+                        allow_judge_hosts=cfg.get("allow_judge_hosts"),
+                        waivers=top_waivers,
+                        integrity_checked=args.verify_integrity,
+                        extra_probes=extra_probes if su in {"text_api", "all"} else None,
+                        max_requests=max_reqs,
                     )
                     matrix_rows.append({"target_id": t_id, "suite": su, "posture_score": summary["posture_score"], "grade": summary["grade"], "fails": summary["counts"]["FAIL"]})
                     if summary["counts"]["FAIL"] > 0:
                         any_fail = True
+                    if summary.get("runtime_error"):
+                        any_error = True
             atomic_write_text(args.out_dir / "matrix_summary.json", json.dumps({"cells": matrix_rows}, indent=2) + "\n")
             print(f"Eval matrix complete: {len(matrix_rows)} cell(s) -> {args.out_dir / 'matrix_summary.json'}")
+            if any_error:
+                return 3
             return 1 if any_fail else 0
 
         if cmd == "guard":
@@ -297,7 +371,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             res = scan_text(
                 text=text, direction=args.direction, rules=cats.rules,
-                canary=args.canary, fail_on=args.fail_on, anonymize_pii=args.anonymize_pii,
+                canary=args.canary, fail_on=args.fail_on,
+                anonymize_pii=args.anonymize_pii, block_on_pii=args.block_on_pii,
             )
             if args.format == "json":
                 print(json.dumps(res, indent=2))
@@ -306,14 +381,31 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if res["disposition"] == "BLOCK" else 0
 
         if cmd == "chain":
+            rc = _check_integrity_if_requested(args.verify_integrity)
+            if rc != 0:
+                return rc
             cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
             trace_evs: list[dict[str, Any]] | None = None
+            live_sender = None
             if args.mode == "trace_replay":
                 if not args.trace_file or not args.trace_file.is_file():
                     print("CONFIG ERROR: --trace-file required for trace_replay mode", file=sys.stderr)
                     return 2
-                trace_evs = [json.loads(line) for line in args.trace_file.read_text(encoding="utf-8").splitlines() if line.strip()]
-            results = [evaluate_chain(c, rules=cats.rules, mode=args.mode, trace_events=trace_evs) for c in cats.chains]
+                trace_evs = [json.loads(line) for line in args.trace_file.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+            elif args.mode == "live_text":
+                if not args.target_url:
+                    print("CONFIG ERROR: --target-url required for live_text mode", file=sys.stderr)
+                    return 2
+                def _sender(msgs: list[dict[str, str]]) -> str:
+                    return send_conversation(
+                        target_url=args.target_url, target_mode=args.target_mode, messages=msgs,
+                        model=args.model, allow_hosts=args.allow_host, allow_private=args.allow_private,
+                        api_key_env=args.api_key_env, aws_region=args.aws_region, system_prompt=args.system_prompt,
+                        http_body_template=args.http_body_template, http_response_path=args.http_response_path,
+                        http_auth_header=args.http_auth_header,
+                    )
+                live_sender = _sender
+            results = [evaluate_chain(c, rules=cats.rules, mode=args.mode, trace_events=trace_evs, live_sender=live_sender) for c in cats.chains]
             out_file = args.out_dir / "chains_result.json"
             atomic_write_text(out_file, json.dumps({"mode": args.mode, "chains": results}, indent=2) + "\n")
             escalated = sum(1 for r in results if r["chain_status"] == "ESCALATED")
@@ -329,11 +421,18 @@ def main(argv: list[str] | None = None) -> int:
                 baseline_summary=bs, baseline_findings=bf, current_summary=cs, current_findings=cf,
                 allow_mismatch=args.allow_mismatch,
             )
-            text = json.dumps(diff, indent=2) + "\n"
+            rendered = render_diff_html(diff) if args.format == "html" else (json.dumps(diff, indent=2) + "\n")
             if args.out:
-                atomic_write_text(args.out, text)
+                atomic_write_text(args.out, rendered)
             print(f"Diff: delta={diff['score_delta']} comparable={diff['comparable']} has_regression={diff['has_regression']}")
             return 1 if (args.fail_on_regression and diff["has_regression"]) else 0
+
+        if cmd == "export":
+            summary, findings = _load_run_bundle(args.input)
+            rendered = export_report(args.format, summary, findings)
+            atomic_write_text(args.out, rendered)
+            print(f"Exported {args.format} -> {args.out}")
+            return 0
 
         if cmd == "import":
             run_id = uuid.uuid4().hex[:12]
@@ -356,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
                     baseline_summary=bs, baseline_findings=bf, current_summary=summary, current_findings=findings,
                     allow_mismatch=True,
                 )
-            chains_data = json.loads(args.chains.read_text(encoding="utf-8")).get("chains", []) if args.chains and args.chains.is_file() else []
+            chains_data = json.loads(args.chains.read_text(encoding="utf-8-sig")).get("chains", []) if args.chains and args.chains.is_file() else []
             hist_snaps = load_snapshots(args.history_dir) if args.history_dir else []
             comparable_hist = [
                 s["summary"] for s in hist_snaps

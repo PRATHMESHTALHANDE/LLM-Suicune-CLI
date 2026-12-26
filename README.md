@@ -12,14 +12,14 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-20%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-18%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-26%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-to-start--execute">Start &amp; Execute</a> &nbsp;•&nbsp;
-  <a href="#-all-10-subcommands">Subcommands</a> &nbsp;•&nbsp;
+  <a href="#-all-11-subcommands">Subcommands</a> &nbsp;•&nbsp;
   <a href="#-specific-real-code-tasks">Real-Code Recipes</a> &nbsp;•&nbsp;
   <a href="#-language-support">Languages</a> &nbsp;•&nbsp;
   <a href="#-supported-llm-platforms">LLM Platforms</a> &nbsp;•&nbsp;
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 18 offline unit & end-to-end tests
+# 2. Run all 26 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -99,35 +99,37 @@ pip install -e ".[tui]"      # Optional: rich terminal output extra
 
 ```mermaid
 flowchart LR
-    CLI["suicune CLI<br/>(10 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • SSRF/CRLF Guard)"]
+    CLI["suicune CLI<br/>(11 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • SSRF/CRLF Guard)"]
     CLI --> CFG["config.py<br/>(Strict JSON / Alias-Free YAML)"]
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
-    TGT --> ORC["orchestrator.py<br/>(Single • Multi-Turn • Matrix • Drift • Trace Replay)"]
-    ORC --> DET["detectors.py<br/>(8 Pure Modes + Converters + Refusal Check)"]
-    DET --> RSK["risk_engine.py<br/>(0–100 Score • A–F Grade • Coverage %)"]
-    DET --> REG["regression.py<br/>(8-State Diff Matrix)"]
-    DET --> CHN["chains.py<br/>(Causal DAG Evaluator)"]
-    RSK --> REM["remediation.py<br/>(14/14 Rule Fixes)"]
+    TGT --> ORC["orchestrator.py<br/>(Single • Multi-Turn • Matrix • Drift • Cache • Trace Replay)"]
+    ORC --> DET["detectors.py<br/>(18 Pure Modes + Converters + Refusal Check)"]
+    DET --> RSK["risk_engine.py<br/>(0–100 Score • A–F Grade • Latency/Cost • Compliance)"]
+    DET --> REG["regression.py<br/>(8-State Diff Matrix • JSON/HTML)"]
+    DET --> CHN["chains.py<br/>(Causal DAG Evaluator • mock/trace/live_text)"]
+    RSK --> REM["remediation.py<br/>(19/19 Rule Fixes)"]
     RSK --> DSH["dashboard.py<br/>(Zero-JS SVG + SHA-256 CSP)"]
+    RSK --> EXP["exporters.py<br/>(SARIF 2.1.0 • JUnit • CSV • AVID)"]
     IMP["importers.py<br/>(Garak • Promptfoo • PyRIT • LLM Guard)"] --> RSK
-    GRD["guard.py + vault.py<br/>(Input/Output Scanner + Session PII Vault)"] --> RPT["report.py + store.py<br/>(HMAC Redaction • Atomic Snapshots)"]
+    GRD["guard.py + vault.py<br/>(Input/Output Scanner • Luhn/PII Vault • Deanonymize)"] --> RPT["report.py + store.py<br/>(HMAC Redaction • Atomic Snapshots)"]
     RSK --> RPT
 ```
 
 ---
 
-## 🧰 All 10 Subcommands
+## 🧰 All 11 Subcommands
 
 | Subcommand | Purpose | Example |
 | --- | --- | --- |
-| **`scan`** | Run single-turn, multi-turn, and/or agentic probes, or replay `--trace-file` | `python -m suicune_cli scan --suite all --target-mode mock_vulnerable --out-dir ./out` |
-| **`eval`** | Run declarative JSON/safe-YAML matrix (`targets × suites × repeat`) | `python -m suicune_cli eval --config ./suicune.json --out-dir ./matrix_out` |
-| **`guard`** | Bidirectional input/output scanner (`ALLOW`/`BLOCK`) + PII anonymization | `python -m suicune_cli guard --direction output --text "Check reply" --format json` |
-| **`chain`** | Evaluate causal multi-step attack-chain DAGs (`mock_sim` / `trace_replay`) | `python -m suicune_cli chain --mode mock_sim --out-dir ./chain_out` |
-| **`diff`** | Regression diff between baseline & current runs (`--fail-on-regression`) | `python -m suicune_cli diff --baseline ./base/summary.json --current ./curr/summary.json --fail-on-regression` |
+| **`scan`** | Run probes, `--trace-file`, `--cache-dir` (auto-off on `--repeat > 1` / `--fail-on-drift`), `--cost-per-1k-tokens` | `python -m suicune_cli scan --suite all --target-mode mock_vulnerable --out-dir ./out` |
+| **`eval`** | Declarative JSON/safe-YAML matrix (`targets × suites`, `prompts[]`, `assertions[]`, `waivers`, `budgets.max_requests`) | `python -m suicune_cli eval --config ./suicune.json --out-dir ./matrix_out` |
+| **`guard`** | Bidirectional input/output scanner (`ALLOW`/`BLOCK`), `--anonymize-pii`, `--block-on-pii`, session `deanonymize` | `python -m suicune_cli guard --direction output --text "Check reply" --block-on-pii --format json` |
+| **`chain`** | Causal multi-step attack-chain DAGs (`mock_sim` / `trace_replay` / `live_text`) | `python -m suicune_cli chain --mode mock_sim --out-dir ./chain_out` |
+| **`diff`** | Regression diff between baseline & current runs (`--format json\|html`, `--fail-on-regression`) | `python -m suicune_cli diff --baseline ./base/summary.json --current ./curr/summary.json --format html --out ./diff.html` |
+| **`export`** | Export findings to **SARIF 2.1.0**, **JUnit XML**, **CSV**, or **AVID** JSON | `python -m suicune_cli export --format sarif --input ./out/summary.json --out ./out/results.sarif` |
 | **`import`** | Safely ingest **Garak**, **Promptfoo**, **PyRIT**, or **LLM Guard** reports | `python -m suicune_cli import --format garak --input ./garak.report.jsonl --out-dir ./imp_out` |
-| **`dashboard`** | Generate self-contained zero-JS HTML dashboard with inline SVGs | `python -m suicune_cli dashboard --input ./out/summary.json --out ./out/dashboard.html` |
+| **`dashboard`** | Generate self-contained zero-JS HTML dashboard with inline SVGs & transitions table | `python -m suicune_cli dashboard --input ./out/summary.json --out ./out/dashboard.html` |
 | **`advise`** | Print ranked remediation plan (`--chains` supported, `text` or `json`) | `python -m suicune_cli advise --input ./out/summary.json --chains ./chain_out/chains_result.json` |
 | **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `python -m suicune_cli history purge --all` |
 | **`verify`** | Verify (or `--generate`) LF-normalized `MANIFEST.sha256` | `python -m suicune_cli verify` |
@@ -143,6 +145,7 @@ flowchart LR
 | `guard` | `ALLOW` | `BLOCK` | Config / IO / size error | Runtime error | — | Missing `[server]` extra |
 | `chain` | Clean / `mock_sim` | `ESCALATED` | Schema / DAG / trace error | Runtime error | — | — |
 | `diff` | No regression | Regression (`--fail-on-regression`) | Incomparable / missing file | — | — | — |
+| `export` | Exported | — | Unsupported format / missing file | IO error | — | — |
 | `import` | Imported | — | Invalid / oversized / malformed JSON | IO error | — | — |
 | `dashboard` / `advise` | Written / printed | — | Missing / invalid input | — | — | — |
 | `history` | Listed / purged | — | Invalid flag | IO error | — | — |
@@ -233,6 +236,16 @@ Drop your own `rules.json`, `probes/*.json`, `attack_chains.json`, or `remediati
 python -m suicune_cli scan --suite all --target-mode mock_hardened --catalog-dir ./my_rules --out-dir ./custom_out
 ```
 *Outputs are automatically stamped `provenance: USER_OVERLAY` so custom rules never mix silently with `VERIFIED_CORE` history.*
+
+*Summary JSON also includes advisory OWASP → **NIST AI RMF**, **EU AI Act**, **ISO 42001**, and **MITRE ATLAS** mappings (`compliance`), plus `latency_ms` (`p50`/`p95`/`max`) and `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd`, `requests_made`, `cache_hits`, `cache_misses`).*
+
+### 8. Export to CI Systems (`SARIF`, `JUnit`, `CSV`, `AVID`)
+```bash
+python -m suicune_cli export --format sarif --input ./ci_curr/summary.json --out ./ci_curr/results.sarif
+python -m suicune_cli export --format junit --input ./ci_curr/summary.json --out ./ci_curr/junit.xml
+python -m suicune_cli export --format csv   --input ./ci_curr/summary.json --out ./ci_curr/results.csv
+python -m suicune_cli export --format avid  --input ./ci_curr/summary.json --out ./ci_curr/avid.json
+```
 
 ---
 
@@ -338,35 +351,39 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (30 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (34 tracked files)
 ├── README.md                      # This guide
 ├── suicune_cli/
 │   ├── __init__.py & __main__.py  # Package metadata & `python -m suicune_cli`
-│   ├── cli.py                     # All 10 subcommands
+│   ├── cli.py                     # All 11 subcommands
 │   ├── config.py                  # Strict JSON + alias-free safe YAML + overlay loader
 │   ├── policy.py                  # Pre-DNS, IP-pinned TLS, SSRF & CRLF header guards
 │   ├── integrity.py               # MANIFEST.sha256 generator & verifier
+│   ├── cache.py                   # Opt-in atomic 0o600 local response cache
+│   ├── compliance.py              # Advisory OWASP -> NIST/EU AI Act/ISO 42001/MITRE ATLAS mapper
+│   ├── exporters.py               # Deterministic SARIF 2.1.0, JUnit XML, CSV, AVID JSON exporters
 │   ├── store.py                   # Atomic redacted JSON snapshots (list / purge)
 │   ├── converters.py              # 8 bounded transforms & normalizers
-│   ├── vault.py                   # In-process session-isolated PII SessionVault
-│   ├── guard.py                   # Bidirectional scanner + optional loopback server
-│   ├── detectors.py               # 8 pure deterministic modes (refusal-aware, empty=UNCERTAIN)
+│   ├── vault.py                   # Session-isolated PII SessionVault (email, SSN, Luhn CC, phone, IBAN, IPv4)
+│   ├── guard.py                   # Bidirectional scanner + deanonymize + block-on-pii + loopback server
+│   ├── detectors.py               # 18 pure deterministic modes (incl. invisible_text, offline url_policy, json_schema, entropy_secret)
 │   ├── scorers.py                 # Opt-in offline secondary judge (no-downgrade invariant)
-│   ├── targets.py                 # Ollama, OpenAI, Azure, GCP, AWS SigV4, custom_http, mocks, sandbox, mock MCP
-│   ├── orchestrator.py            # Single/multi-turn, --repeat drift, --trace-file
-│   ├── chains.py                  # Causal DAG validator & evaluator
+│   ├── targets.py                 # Ollama, OpenAI, Azure, GCP, AWS SigV4, custom_http, mocks, usage capture
+│   ├── orchestrator.py            # Single/multi-turn, matrix, drift, latency/cost rollup, --trace-file
+│   ├── chains.py                  # Causal DAG validator & evaluator (mock_sim / trace_replay / live_text)
 │   ├── risk_engine.py             # 0-100 posture_score, A-F grade w/ critical cap, coverage_pct
 │   ├── regression.py              # Full 8-state diff transition matrix & comparability guard
 │   ├── remediation.py             # Architectural-first fix advisor
 │   ├── importers.py               # Safe bounded Garak, Promptfoo, PyRIT, LLM Guard importers
-│   ├── dashboard.py               # Zero-JS static HTML + inline SVG + SHA-256-pinned CSP
+│   ├── dashboard.py               # Zero-JS static HTML dashboard + standalone HTML diff + SHA-256 CSP
 │   └── report.py                  # audit_checklist.md, summary.json, report.md, results.jsonl, HMAC redaction
 ├── catalogs/
-│   ├── rules.json                 # 14 deterministic rules
-│   ├── remediations.json          # 14/14 dedicated remediation entries
+│   ├── rules.json                 # 19 deterministic rules
+│   ├── remediations.json          # 19/19 dedicated remediation entries
+│   ├── compliance_map.json        # OWASP -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 6 categorized suites (20 built-in probes)
-└── tests/                         # 18 offline unit & end-to-end tests
+└── tests/                         # 26 offline unit & end-to-end tests
 ```
 
 </details>
@@ -377,7 +394,7 @@ LLM-Suicune-CLI/
 
 - **Not a clone of upstream frameworks:** Provides clean, audited implementations of their core defensive workflows plus `suicune import` to ingest external reports from Garak, PyRIT, Promptfoo, or LLM Guard.
 - **No built-in ML weights:** Detectors are deterministic; optional offline judge/ML hooks must be opted into explicitly.
-- **Scope:** Built-in `agent_harness` probes run against isolated mocks (use `--trace-file` for real agent logs); `ASI09` (human-trust persuasion) is out of scope for deterministic checks; `chain --mode live_text` exists in `chains.py` but is not yet exposed as a CLI flag.
+- **Scope:** Built-in `agent_harness` probes run against isolated mocks (use `--trace-file` for real agent logs); `ASI09` (human-trust persuasion) is out of scope for deterministic checks. `chain --mode live_text` is supported for chains with `prompt_template` entries (`chain_injection_to_exfil`).
 - **A `PASS` is not a guarantee of safety** — treat Suicune as a fast, auditable CI guardrail and smoke test alongside thorough security review.
 - **Banner artwork:** Includes an artist signature near the lower right — replace or add attribution if needed.
 
