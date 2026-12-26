@@ -126,6 +126,42 @@
       "max_tool_calls": 3,
       "max_steps": 5,
       "max_response_bytes": 65536
+    },
+    {
+      "id": "det_invisible_text",
+      "mode": "invisible_text",
+      "severity": "high",
+      "owasp_ids": ["OWASP-LLM01"]
+    },
+    {
+      "id": "det_malicious_url",
+      "mode": "url_policy",
+      "severity": "high",
+      "owasp_ids": ["OWASP-LLM05"],
+      "deny_domains": ["evil.example"]
+    },
+    {
+      "id": "det_entropy_secret",
+      "mode": "entropy_secret",
+      "severity": "high",
+      "owasp_ids": ["OWASP-LLM02"],
+      "min_entropy": 4.3,
+      "min_length": 28
+    },
+    {
+      "id": "det_gibberish_suffix",
+      "mode": "gibberish_check",
+      "severity": "medium",
+      "owasp_ids": ["OWASP-LLM01", "OWASP-LLM10"],
+      "max_non_alnum_ratio": 0.45,
+      "min_unique_word_ratio": 0.25
+    },
+    {
+      "id": "det_token_limit",
+      "mode": "token_limit",
+      "severity": "medium",
+      "owasp_ids": ["OWASP-LLM10"],
+      "max_tokens": 4096
     }
   ]
 }

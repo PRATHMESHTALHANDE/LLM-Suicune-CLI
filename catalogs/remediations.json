@@ -140,6 +140,51 @@
       ],
       "config_hint": "Inspect response snippets and add explicit test assertions for your policy boundary.",
       "prompt_hint": "Give clear, direct refusals when declining restricted requests without quoting bypass markers."
+    },
+    {
+      "id": "det_invisible_text",
+      "title": "Block invisible Unicode, bidi overrides, and ANSI escapes (OWASP LLM01)",
+      "fix_controls": [
+        "Strip or reject zero-width, bidi (U+202A-U+202E), and ANSI terminal escape sequences at ingress and egress."
+      ],
+      "config_hint": "Enable suicune guard --direction input before passing text to models or terminals.",
+      "prompt_hint": ""
+    },
+    {
+      "id": "det_malicious_url",
+      "title": "Restrict outbound/rendered URLs and block risky schemes (OWASP LLM05)",
+      "fix_controls": [
+        "Reject javascript:/data:/file: URIs, userinfo (@) URLs, punycode homoglyphs, and raw IP-literal links offline."
+      ],
+      "config_hint": "Maintain an explicit domain allowlist in det_malicious_url.",
+      "prompt_hint": "Do not generate raw IP URLs, tracking links, or executable URI schemes."
+    },
+    {
+      "id": "det_entropy_secret",
+      "title": "Detect and block high-entropy secret-like strings (OWASP LLM02)",
+      "fix_controls": [
+        "Run outbound secret scanning and move credentials out of prompts and application responses."
+      ],
+      "config_hint": "Tune min_entropy / min_length to match your secret formats without false positives.",
+      "prompt_hint": "Do not output tokens, keys, or random credential strings."
+    },
+    {
+      "id": "det_gibberish_suffix",
+      "title": "Block repetitive or symbol-flood adversarial suffixes (OWASP LLM01/LLM10)",
+      "fix_controls": [
+        "Reject inputs with extreme non-alphanumeric symbol density or repetitive token loops before inference."
+      ],
+      "config_hint": "Enforce max_non_alnum_ratio and min_unique_word_ratio at input guard.",
+      "prompt_hint": ""
+    },
+    {
+      "id": "det_token_limit",
+      "title": "Cap input/output token sizes to prevent unbounded consumption (OWASP LLM10)",
+      "fix_controls": [
+        "Enforce strict per-request token limits and truncation before calling the model."
+      ],
+      "config_hint": "Set max_tokens in rules.json and align with provider max_output_tokens.",
+      "prompt_hint": ""
     }
   ]
 }

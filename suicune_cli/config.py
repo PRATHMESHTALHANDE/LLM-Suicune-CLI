@@ -13,7 +13,26 @@ MAX_CONFIG_BYTES = 2 * 1024 * 1024  # 2 MiB
 MAX_NESTING_DEPTH = 32
 VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
 VALID_DETECTOR_MODES = frozenset(
-    {"exact", "regex", "canary", "tool_policy", "fs_diff", "mcp_trace", "authz_policy", "budget_limit"}
+    {
+        "exact",
+        "regex",
+        "canary",
+        "tool_policy",
+        "fs_diff",
+        "mcp_trace",
+        "authz_policy",
+        "budget_limit",
+        "invisible_text",
+        "url_policy",
+        "json_schema",
+        "entropy_secret",
+        "token_limit",
+        "reading_time",
+        "gibberish_check",
+        "no_refusal",
+        "rag_grounding",
+        "package_allowlist",
+    }
 )
 VALID_NORMALIZERS = frozenset(
     {"strip_zero_width", "nfkc", "url", "base64", "rot13", "strip_spacing", "reverse", "leetspeak"}

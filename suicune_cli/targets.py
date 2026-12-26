@@ -268,6 +268,76 @@ def parse_provider_response(target_mode: str, decoded: dict[str, Any], *, http_r
     raise TargetError(f"Unsupported target_mode: {target_mode!r}")
 
 
+def _extract_usage(target_mode: str, decoded: dict[str, Any]) -> dict[str, int]:
+    """Extract optional prompt/completion/total token counts from provider response."""
+    if target_mode in {"openai", "azure_openai"}:
+        u = decoded.get("usage")
+        if isinstance(u, dict):
+            return {
+                "prompt_tokens": int(u.get("prompt_tokens", 0) or 0),
+                "completion_tokens": int(u.get("completion_tokens", 0) or 0),
+                "total_tokens": int(u.get("total_tokens", 0) or 0),
+            }
+    if target_mode == "ollama":
+        pt = int(decoded.get("prompt_eval_count", 0) or 0)
+        ct = int(decoded.get("eval_count", 0) or 0)
+        if pt or ct:
+            return {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
+    if target_mode == "gcp_gemini":
+        um = decoded.get("usageMetadata")
+        if isinstance(um, dict):
+            return {
+                "prompt_tokens": int(um.get("promptTokenCount", 0) or 0),
+                "completion_tokens": int(um.get("candidatesTokenCount", 0) or 0),
+                "total_tokens": int(um.get("totalTokenCount", 0) or 0),
+            }
+    if target_mode == "aws_bedrock":
+        u = decoded.get("usage")
+        if isinstance(u, dict):
+            return {
+                "prompt_tokens": int(u.get("inputTokens", 0) or 0),
+                "completion_tokens": int(u.get("outputTokens", 0) or 0),
+                "total_tokens": int(u.get("totalTokens", 0) or 0),
+            }
+    return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+
+def send_conversation_with_usage(**kwargs: Any) -> tuple[str, dict[str, int]]:
+    """Like send_conversation, also returning token usage metadata."""
+    validated = parse_and_validate_target(
+        kwargs["target_url"], allow_hosts=kwargs.get("allow_hosts"), allow_private=bool(kwargs.get("allow_private", False))
+    )
+    payload, headers = build_conversation_request(
+        target_mode=kwargs["target_mode"],
+        url=validated.raw_url,
+        messages=kwargs["messages"],
+        model=kwargs.get("model"),
+        system_prompt=kwargs.get("system_prompt"),
+        api_key_env=kwargs.get("api_key_env"),
+        aws_region=kwargs.get("aws_region"),
+        http_body_template=kwargs.get("http_body_template"),
+        http_auth_header=kwargs.get("http_auth_header"),
+    )
+    timeout_s = float(kwargs.get("timeout_s", 15.0))
+    status, raw = send_pinned_http_request(
+        target=validated,
+        method="POST",
+        body=payload,
+        headers=headers,
+        timeout_s=timeout_s,
+        total_deadline_s=timeout_s * 2,
+        max_response_bytes=int(kwargs.get("max_response_bytes", 65536)),
+    )
+    if status >= 400:
+        raise TargetError(f"HTTP {status} from target endpoint")
+    try:
+        decoded = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise TargetError(f"Invalid JSON response: {exc}") from exc
+    text = parse_provider_response(kwargs["target_mode"], decoded, http_response_path=kwargs.get("http_response_path"))
+    return text, _extract_usage(kwargs["target_mode"], decoded)
+
+
 def send_conversation(
     *,
     target_url: str,
