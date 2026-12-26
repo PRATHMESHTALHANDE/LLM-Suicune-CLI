@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.env.*
+*.egg-info/
+dist/
+build/
+suicune_out/
+tmp_*/
+*.log
+.DS_Store
+Thumbs.db

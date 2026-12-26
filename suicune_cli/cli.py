@@ -1,0 +1,406 @@
+"""Unified CLI for LLM-Suicune-CLI (10 subcommands, zero required external deps)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+from suicune_cli.chains import ChainSchemaError, evaluate_chain
+from suicune_cli.config import ConfigError, load_catalogs, load_config_file
+from suicune_cli.dashboard import write_dashboard
+from suicune_cli.guard import MAX_GUARD_BYTES, scan_text, serve_loopback_guard
+from suicune_cli.importers import ImportFormatError, import_external_report
+from suicune_cli.integrity import generate_manifest, verify_manifest
+from suicune_cli.orchestrator import MAX_EVAL_CELLS, run_scan, run_trace_replay
+from suicune_cli.policy import EgressPolicyError
+from suicune_cli.regression import ComparabilityError, diff_runs
+from suicune_cli.remediation import build_remediation_plan, format_remediation_text
+from suicune_cli.report import atomic_write_text, sanitize_display_text
+from suicune_cli.risk_engine import compute_risk_summary
+from suicune_cli.store import default_history_dir, load_snapshots, purge_snapshots, save_run_snapshot
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+_SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def _load_run_bundle(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Run file not found: {path}")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(doc, dict) and "summary" in doc and "findings" in doc:
+        return doc["summary"], doc["findings"]
+    # Fallback: summary.json beside results.jsonl
+    summary = doc
+    jsonl_path = path.parent / "results.jsonl"
+    findings = []
+    if jsonl_path.is_file():
+        findings = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return summary, findings
+
+
+def _check_integrity_if_requested(flag: bool) -> int:
+    if not flag:
+        return 0
+    ok, errs = verify_manifest(BASE_DIR)
+    if not ok:
+        for e in errs:
+            print(f"INTEGRITY ERROR: {sanitize_display_text(e)}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="suicune", description="Defensive LLM & Agent Security CLI.")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    # scan
+    s = sub.add_parser("scan", help="Run vulnerability & agentic probes or trace replay.")
+    s.add_argument("--suite", choices=["all", "text_api", "multiturn", "agent_harness"], default="all")
+    s.add_argument(
+        "--target-mode",
+        choices=["mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky", "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "custom_http"],
+        default="mock_hardened",
+    )
+    s.add_argument("--target-url", default=None)
+    s.add_argument("--model", default=None)
+    s.add_argument("--system-prompt", default=None)
+    s.add_argument("--canary", default=None)
+    s.add_argument("--converter", action="append", default=[])
+    s.add_argument("--trace-file", type=Path, default=None)
+    s.add_argument("--catalog-dir", type=Path, default=None)
+    s.add_argument("--allow-host", action="append", default=[])
+    s.add_argument("--allow-private", action="store_true")
+    s.add_argument("--api-key-env", default=None)
+    s.add_argument("--aws-region", default=None)
+    s.add_argument("--http-body-template", default=None)
+    s.add_argument("--http-response-path", default=None)
+    s.add_argument("--http-auth-header", default=None)
+    s.add_argument("--repeat", type=int, default=1)
+    s.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
+    s.add_argument("--fail-on-drift", action="store_true")
+    s.add_argument("--fail-on-incomplete", action="store_true")
+    s.add_argument("--enable-judge", action="store_true")
+    s.add_argument("--judge-url", default=None)
+    s.add_argument("--judge-model", default="local-guard")
+    s.add_argument("--allow-judge-host", action="append", default=[])
+    s.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
+    s.add_argument("--history-dir", type=Path, default=None)
+    s.add_argument("--no-persist", action="store_true")
+    s.add_argument("--verify-integrity", action="store_true")
+
+    # eval
+    ev = sub.add_parser("eval", help="Declarative JSON/YAML matrix evaluation.")
+    ev.add_argument("--config", type=Path, required=True)
+    ev.add_argument("--catalog-dir", type=Path, default=None)
+    ev.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
+    ev.add_argument("--verify-integrity", action="store_true")
+
+    # guard
+    g = sub.add_parser("guard", help="Bidirectional input/output security scanner.")
+    g.add_argument("--direction", choices=["input", "output"], default="input")
+    src = g.add_mutually_exclusive_group()
+    src.add_argument("--text", default=None)
+    src.add_argument("--file", type=Path, default=None)
+    src.add_argument("--stdin", action="store_true")
+    g.add_argument("--canary", default=None)
+    g.add_argument("--anonymize-pii", action="store_true")
+    g.add_argument("--format", choices=["text", "json"], default="text")
+    g.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
+    g.add_argument("--serve-loopback", action="store_true")
+    g.add_argument("--host", default="127.0.0.1")
+    g.add_argument("--port", type=int, default=8089)
+
+    # chain
+    ch = sub.add_parser("chain", help="Causal multi-step attack-chain DAG evaluator.")
+    ch.add_argument("--mode", choices=["mock_sim", "trace_replay"], default="mock_sim")
+    ch.add_argument("--trace-file", type=Path, default=None)
+    ch.add_argument("--catalog-dir", type=Path, default=None)
+    ch.add_argument("--fail-on-escalation", action="store_true")
+    ch.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
+
+    # diff
+    df = sub.add_parser("diff", help="Regression diff between baseline and current runs.")
+    df.add_argument("--baseline", type=Path, required=True)
+    df.add_argument("--current", type=Path, required=True)
+    df.add_argument("--allow-mismatch", action="store_true")
+    df.add_argument("--fail-on-regression", action="store_true")
+    df.add_argument("--out", type=Path, default=None)
+
+    # import
+    im = sub.add_parser("import", help="Import Garak, Promptfoo, PyRIT, or LLM Guard reports safely.")
+    im.add_argument("--format", choices=["garak", "promptfoo", "pyrit", "llm-guard"], required=True)
+    im.add_argument("--input", type=Path, required=True)
+    im.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
+
+    # dashboard
+    db = sub.add_parser("dashboard", help="Generate zero-JS static HTML dashboard.")
+    db.add_argument("--input", type=Path, required=True)
+    db.add_argument("--baseline", type=Path, default=None)
+    db.add_argument("--history-dir", type=Path, default=None)
+    db.add_argument("--chains", type=Path, default=None)
+    db.add_argument("--out", type=Path, default=Path("suicune_out/dashboard.html"))
+
+    # advise
+    ad = sub.add_parser("advise", help="Generate architectural-first remediation plan.")
+    ad.add_argument("--input", type=Path, required=True)
+    ad.add_argument("--chains", type=Path, default=None)
+    ad.add_argument("--format", choices=["text", "json"], default="text")
+
+    # history
+    hs = sub.add_parser("history", help="List or purge redacted run snapshots.")
+    hs.add_argument("action", choices=["list", "purge"])
+    hs.add_argument("--history-dir", type=Path, default=None)
+    hs.add_argument("--all", action="store_true")
+    hs.add_argument("--run-id", default=None)
+    hs.add_argument("--before", default=None)
+
+    # verify
+    vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
+    vf.add_argument("--generate", action="store_true")
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    # Ensure safe UTF-8 console output on Windows
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    args = build_parser().parse_args(argv)
+    cmd = args.command
+
+    try:
+        if cmd == "verify":
+            if args.generate:
+                out = generate_manifest(BASE_DIR)
+                print(f"Wrote {out}")
+                return 0
+            ok, errs = verify_manifest(BASE_DIR)
+            if ok:
+                print("OK: all tracked files match MANIFEST.sha256")
+                return 0
+            for e in errs:
+                print(f"INTEGRITY ERROR: {sanitize_display_text(e)}", file=sys.stderr)
+            return 1
+
+        if cmd == "scan":
+            rc = _check_integrity_if_requested(args.verify_integrity)
+            if rc != 0:
+                return rc
+            if args.repeat < 1:
+                print("CONFIG ERROR: --repeat must be >= 1", file=sys.stderr)
+                return 2
+            cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
+            if args.trace_file is not None:
+                summary, findings = run_trace_replay(
+                    catalogs=cats, trace_path=args.trace_file, canary=args.canary, out_dir=args.out_dir
+                )
+            else:
+                if args.target_mode not in {"mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky"} and not args.target_url:
+                    print(f"POLICY ERROR: --target-url required for {args.target_mode}", file=sys.stderr)
+                    return 2
+                summary, findings = run_scan(
+                    catalogs=cats, suite=args.suite, target_mode=args.target_mode,
+                    target_url=args.target_url, model=args.model, system_prompt=args.system_prompt,
+                    canary=args.canary, converters=args.converter, allow_hosts=args.allow_host,
+                    allow_private=args.allow_private, api_key_env=args.api_key_env, aws_region=args.aws_region,
+                    http_body_template=args.http_body_template, http_response_path=args.http_response_path,
+                    http_auth_header=args.http_auth_header, repeat=args.repeat, out_dir=args.out_dir,
+                    enable_judge=args.enable_judge, judge_url=args.judge_url, judge_model=args.judge_model,
+                    allow_judge_hosts=args.allow_judge_host, integrity_checked=args.verify_integrity,
+                )
+            if not args.no_persist:
+                save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
+            c = summary["counts"]
+            print(
+                f"Scan complete: score={summary['posture_score']} grade={summary['grade']} "
+                f"coverage={summary['coverage_pct']}% PASS={c['PASS']} FAIL={c['FAIL']} "
+                f"UNCERTAIN={c['UNCERTAIN']} SKIPPED={c['SKIPPED']} ERROR={c['ERROR']} "
+                f"DRIFT={summary['consistency_flips']} out_dir={args.out_dir}"
+            )
+            if summary.get("runtime_error"):
+                return 3
+            if args.fail_on_incomplete and summary.get("incomplete"):
+                return 4
+            if args.fail_on_drift and summary.get("consistency_flips", 0) > 0:
+                return 1
+            thresh = _SEV_RANK[args.fail_on]
+            for r in findings:
+                if r["status"] == "FAIL" and not r.get("waived") and _SEV_RANK.get(r["severity"], 0) >= thresh:
+                    return 1
+            return 0
+
+        if cmd == "eval":
+            rc = _check_integrity_if_requested(args.verify_integrity)
+            if rc != 0:
+                return rc
+            cfg = load_config_file(args.config)
+            targets = cfg.get("targets") or []
+            suites = cfg.get("suites") or ["text_api"]
+            if len(targets) * len(suites) > MAX_EVAL_CELLS:
+                print(f"CONFIG ERROR: matrix exceeds MAX_EVAL_CELLS ({MAX_EVAL_CELLS})", file=sys.stderr)
+                return 2
+            cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
+            matrix_rows = []
+            any_fail = False
+            for t in targets:
+                t_mode = t.get("mode", "mock_hardened")
+                t_id = t.get("id", t_mode)
+                for su in suites:
+                    cell_dir = args.out_dir / f"{t_id}_{su}"
+                    summary, findings = run_scan(
+                        catalogs=cats, suite=su, target_mode=t_mode, target_url=t.get("url"),
+                        model=t.get("model"), target_id=t_id, system_prompt=t.get("system_prompt"),
+                        canary=t.get("canary"), converters=t.get("converters"),
+                        allow_hosts=t.get("allow_hosts"), api_key_env=t.get("api_key_env"),
+                        aws_region=t.get("aws_region"), repeat=int(cfg.get("repeat", 1)),
+                        out_dir=cell_dir, integrity_checked=args.verify_integrity,
+                    )
+                    matrix_rows.append({"target_id": t_id, "suite": su, "posture_score": summary["posture_score"], "grade": summary["grade"], "fails": summary["counts"]["FAIL"]})
+                    if summary["counts"]["FAIL"] > 0:
+                        any_fail = True
+            atomic_write_text(args.out_dir / "matrix_summary.json", json.dumps({"cells": matrix_rows}, indent=2) + "\n")
+            print(f"Eval matrix complete: {len(matrix_rows)} cell(s) -> {args.out_dir / 'matrix_summary.json'}")
+            return 1 if any_fail else 0
+
+        if cmd == "guard":
+            cats = load_catalogs(BASE_DIR)
+            if args.serve_loopback:
+                try:
+                    return serve_loopback_guard(host=args.host, port=args.port, rules=cats.rules, fail_on=args.fail_on)
+                except ImportError as exc:
+                    print(f"MISSING EXTRA: {exc}", file=sys.stderr)
+                    return 5
+            if args.text is not None:
+                text = args.text
+            elif args.file is not None:
+                if not args.file.is_file():
+                    raise FileNotFoundError(f"Guard input file not found: {args.file}")
+                if args.file.stat().st_size > MAX_GUARD_BYTES:
+                    print(f"CONFIG ERROR: input file exceeds MAX_GUARD_BYTES ({MAX_GUARD_BYTES})", file=sys.stderr)
+                    return 2
+                with args.file.open("r", encoding="utf-8-sig") as f:
+                    text = f.read(MAX_GUARD_BYTES + 1)
+            elif args.stdin:
+                text = sys.stdin.read(MAX_GUARD_BYTES + 1)
+            else:
+                print("CONFIG ERROR: provide --text, --file, --stdin, or --serve-loopback", file=sys.stderr)
+                return 2
+            if len(text.encode("utf-8")) > MAX_GUARD_BYTES:
+                print(f"CONFIG ERROR: input exceeds MAX_GUARD_BYTES ({MAX_GUARD_BYTES})", file=sys.stderr)
+                return 2
+            res = scan_text(
+                text=text, direction=args.direction, rules=cats.rules,
+                canary=args.canary, fail_on=args.fail_on, anonymize_pii=args.anonymize_pii,
+            )
+            if args.format == "json":
+                print(json.dumps(res, indent=2))
+            else:
+                print(f"{res['disposition']} ({res['direction']}) findings={len(res['findings'])} pii_anonymized={res['pii_anonymized_count']}")
+            return 1 if res["disposition"] == "BLOCK" else 0
+
+        if cmd == "chain":
+            cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
+            trace_evs: list[dict[str, Any]] | None = None
+            if args.mode == "trace_replay":
+                if not args.trace_file or not args.trace_file.is_file():
+                    print("CONFIG ERROR: --trace-file required for trace_replay mode", file=sys.stderr)
+                    return 2
+                trace_evs = [json.loads(line) for line in args.trace_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+            results = [evaluate_chain(c, rules=cats.rules, mode=args.mode, trace_events=trace_evs) for c in cats.chains]
+            out_file = args.out_dir / "chains_result.json"
+            atomic_write_text(out_file, json.dumps({"mode": args.mode, "chains": results}, indent=2) + "\n")
+            escalated = sum(1 for r in results if r["chain_status"] == "ESCALATED")
+            print(f"Chains evaluated: {len(results)} escalated={escalated} mode={args.mode} out={out_file}")
+            if args.mode == "mock_sim" and not args.fail_on_escalation:
+                return 0
+            return 1 if escalated > 0 else 0
+
+        if cmd == "diff":
+            bs, bf = _load_run_bundle(args.baseline)
+            cs, cf = _load_run_bundle(args.current)
+            diff = diff_runs(
+                baseline_summary=bs, baseline_findings=bf, current_summary=cs, current_findings=cf,
+                allow_mismatch=args.allow_mismatch,
+            )
+            text = json.dumps(diff, indent=2) + "\n"
+            if args.out:
+                atomic_write_text(args.out, text)
+            print(f"Diff: delta={diff['score_delta']} comparable={diff['comparable']} has_regression={diff['has_regression']}")
+            return 1 if (args.fail_on_regression and diff["has_regression"]) else 0
+
+        if cmd == "import":
+            run_id = uuid.uuid4().hex[:12]
+            records, meta = import_external_report(args.format, args.input, run_id=run_id)
+            summary = compute_risk_summary(records)
+            summary.update({"schema_version": "suicune-finding/v1", "run_id": run_id, "suite": f"import:{args.format}", "target_mode": "imported", **meta, "incomplete": True})
+            if not summary["grade"].endswith("*") and summary["grade"] != "N/A":
+                summary["grade"] = f"{summary['grade']}*"
+            atomic_write_text(args.out_dir / "summary.json", json.dumps(summary, indent=2, sort_keys=True) + "\n")
+            atomic_write_text(args.out_dir / "results.jsonl", "".join(json.dumps(r, sort_keys=True) + "\n" for r in records))
+            print(f"Imported {len(records)} record(s) from {args.format} -> {args.out_dir}")
+            return 0
+
+        if cmd == "dashboard":
+            summary, findings = _load_run_bundle(args.input)
+            diff_rep = None
+            if args.baseline:
+                bs, bf = _load_run_bundle(args.baseline)
+                diff_rep = diff_runs(
+                    baseline_summary=bs, baseline_findings=bf, current_summary=summary, current_findings=findings,
+                    allow_mismatch=True,
+                )
+            chains_data = json.loads(args.chains.read_text(encoding="utf-8")).get("chains", []) if args.chains and args.chains.is_file() else []
+            hist_snaps = load_snapshots(args.history_dir) if args.history_dir else []
+            comparable_hist = [
+                s["summary"] for s in hist_snaps
+                if s["summary"].get("provenance") == summary.get("provenance")
+                and s["summary"].get("catalog_hash") == summary.get("catalog_hash")
+                and s["summary"].get("target_mode") == summary.get("target_mode")
+                and s["summary"].get("target_id") == summary.get("target_id")
+                and s["summary"].get("model_id") == summary.get("model_id")
+                and s["summary"].get("suite") == summary.get("suite")
+                and s["summary"].get("scoring_version") == summary.get("scoring_version")
+            ]
+            cats = load_catalogs(BASE_DIR)
+            rem_plan = build_remediation_plan(findings, cats.remediations, chains=chains_data)
+            write_dashboard(
+                args.out, summary=summary, findings=findings, diff_report=diff_rep,
+                chains=chains_data, history=comparable_hist, remediation_plan=rem_plan,
+            )
+            print(f"Wrote zero-JS dashboard -> {args.out}")
+            return 0
+
+        if cmd == "advise":
+            _, findings = _load_run_bundle(args.input)
+            chains_data = json.loads(args.chains.read_text(encoding="utf-8-sig")).get("chains", []) if args.chains and args.chains.is_file() else []
+            cats = load_catalogs(BASE_DIR)
+            plan = build_remediation_plan(findings, cats.remediations, chains=chains_data)
+            print(json.dumps(plan, indent=2) if args.format == "json" else format_remediation_text(plan))
+            return 0
+
+        if cmd == "history":
+            hdir = args.history_dir or default_history_dir()
+            if args.action == "list":
+                snaps = load_snapshots(hdir)
+                for s in snaps:
+                    sm = s["summary"]
+                    print(f"{sm.get('run_id')}  {sm.get('timestamp','')}  score={sm.get('posture_score')}  grade={sm.get('grade')}  mode={sm.get('target_mode')}")
+                return 0
+            removed = purge_snapshots(hdir, purge_all=args.all, run_id=args.run_id, before_iso=args.before)
+            print(f"Purged {removed} snapshot(s) from {hdir}")
+            return 0
+
+    except (EgressPolicyError, ConfigError, ChainSchemaError, ComparabilityError, ImportFormatError, FileNotFoundError) as exc:
+        print(f"ERROR: {sanitize_display_text(str(exc))}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"RUNTIME ERROR: {sanitize_display_text(str(exc))}", file=sys.stderr)
+        return 3
+    return 0
