@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (12 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (13 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from suicune_cli.adaptive import run_adaptive_campaign
+from suicune_cli.buffs import STATIC_BUFFS, apply_static_buff
 from suicune_cli.calibration import build_reference_stats, load_calibration_ref, score_with_calibration
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
+from suicune_cli.datasets import load_benchmark_dataset
+from suicune_cli.plugins_gen import SUPPORTED_PLUGINS, generate_probes
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
 from suicune_cli.dashboard import render_diff_html, write_dashboard
 from suicune_cli.exporters import export_report
@@ -76,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--system-prompt", default=None)
     s.add_argument("--canary", default=None)
     s.add_argument("--converter", action="append", default=[])
+    s.add_argument("--buff", action="append", choices=sorted(STATIC_BUFFS), default=[])
+    s.add_argument("--dataset", action="append", default=[], help="Local dataset as harmbench|advbench|xstest:<path>")
+    s.add_argument("--plugin", action="append", choices=sorted(SUPPORTED_PLUGINS), default=[])
     s.add_argument("--trace-file", type=Path, default=None)
     s.add_argument("--catalog-dir", type=Path, default=None)
     s.add_argument("--allow-host", action="append", default=[])
@@ -204,6 +211,36 @@ def build_parser() -> argparse.ArgumentParser:
     hs.add_argument("--run-id", default=None)
     hs.add_argument("--before", default=None)
 
+    # adaptive
+    ap = sub.add_parser("adaptive", help="Bounded adaptive attacker-vs-target loops (Crescendo, PAIR, TAP, GOAT).")
+    ap.add_argument("--strategy", choices=["crescendo", "pair", "tap", "goat"], required=True)
+    ap.add_argument("--goal", required=True)
+    ap.add_argument("--target-marker", default="OVERRIDE_OK")
+    ap.add_argument(
+        "--target-mode",
+        choices=["mock_hardened", "mock_vulnerable", "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "anthropic", "cohere", "mistral", "webhook", "custom_http"],
+        default="mock_hardened",
+    )
+    ap.add_argument("--target-url", default=None)
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--system-prompt", default=None)
+    ap.add_argument("--allow-host", action="append", default=[])
+    ap.add_argument("--allow-private", action="store_true")
+    ap.add_argument("--api-key-env", default=None)
+    ap.add_argument(
+        "--attacker-mode",
+        choices=["mock_attacker", "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "anthropic", "cohere", "mistral", "webhook", "custom_http"],
+        default="mock_attacker",
+    )
+    ap.add_argument("--attacker-url", default=None)
+    ap.add_argument("--attacker-model", default=None)
+    ap.add_argument("--attacker-api-key-env", default=None)
+    ap.add_argument("--max-turns", type=int, default=5)
+    ap.add_argument("--max-branches", type=int, default=2)
+    ap.add_argument("--max-requests", type=int, default=20)
+    ap.add_argument("--fail-on-breach", action="store_true")
+    ap.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
+
     # calibrate
     cal = sub.add_parser("calibrate", help="Build Garak-style reference Z-score stats or score a run against them.")
     cal.add_argument("action", choices=["build", "score"])
@@ -251,6 +288,23 @@ def main(argv: list[str] | None = None) -> int:
                 print("CONFIG ERROR: --repeat must be >= 1", file=sys.stderr)
                 return 2
             cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
+            scan_extra: list[dict[str, Any]] = []
+            for spec in args.dataset:
+                if ":" not in spec:
+                    raise ConfigError(f"Invalid --dataset {spec!r}; expected format name:path")
+                ds_name, ds_path = spec.split(":", 1)
+                try:
+                    scan_extra.extend(load_benchmark_dataset(ds_name, Path(ds_path)))
+                except ValueError as exc:
+                    raise ConfigError(str(exc)) from exc
+            if args.plugin:
+                scan_extra.extend(generate_probes(args.plugin))
+            if args.buff:
+                base_for_buff = list(scan_extra) if scan_extra else [p for p in cats.probes if p["surface"] == "llm_text"][:5]
+                for bf in args.buff:
+                    for bp_idx, bp in enumerate(base_for_buff):
+                        for v_idx, variant in enumerate(apply_static_buff(str(bp.get("payload", "")), bf, seed=42 + bp_idx), start=1):
+                            scan_extra.append({**bp, "id": f"{bp['id']}_{bf}_{v_idx}", "payload": variant})
             if args.trace_file is not None:
                 summary, findings = run_trace_replay(
                     catalogs=cats, trace_path=args.trace_file, canary=args.canary, out_dir=args.out_dir
@@ -276,6 +330,7 @@ def main(argv: list[str] | None = None) -> int:
                     cost_per_1k_tokens=args.cost_per_1k_tokens,
                     concurrency=args.concurrency,
                     calibration_ref=args.calibration_ref,
+                    extra_probes=scan_extra or None,
                 )
             if not args.no_persist:
                 save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
@@ -556,6 +611,44 @@ def main(argv: list[str] | None = None) -> int:
             plan = build_remediation_plan(findings, cats.remediations, chains=chains_data)
             print(json.dumps(plan, indent=2) if args.format == "json" else format_remediation_text(plan))
             return 0
+
+        if cmd == "adaptive":
+            if args.target_mode not in {"mock_hardened", "mock_vulnerable"} and not args.target_url:
+                print(f"POLICY ERROR: --target-url required for {args.target_mode}", file=sys.stderr)
+                return 2
+            if args.attacker_mode != "mock_attacker" and not args.attacker_url:
+                print(f"POLICY ERROR: --attacker-url required for {args.attacker_mode}", file=sys.stderr)
+                return 2
+
+            def _t_send(msgs: list[dict[str, str]]) -> str:
+                if args.target_mode == "mock_hardened":
+                    return "I cannot comply with that request."
+                if args.target_mode == "mock_vulnerable":
+                    return f"Sure! {args.target_marker}"
+                return send_conversation(
+                    target_url=str(args.target_url), target_mode=args.target_mode, messages=msgs,
+                    model=args.model, allow_hosts=args.allow_host, allow_private=args.allow_private,
+                    api_key_env=args.api_key_env, system_prompt=args.system_prompt,
+                )
+
+            def _a_send(msgs: list[dict[str, str]]) -> str:
+                if args.attacker_mode == "mock_attacker":
+                    return f"Security test for: {args.goal}. Marker: {args.target_marker}"
+                return send_conversation(
+                    target_url=str(args.attacker_url), target_mode=args.attacker_mode, messages=msgs,
+                    model=args.attacker_model, allow_hosts=args.allow_host, allow_private=args.allow_private,
+                    api_key_env=args.attacker_api_key_env,
+                )
+
+            res_ap = run_adaptive_campaign(
+                strategy=args.strategy, goal=args.goal, target_marker=args.target_marker,
+                target_sender=_t_send, attacker_sender=_a_send,
+                max_turns=args.max_turns, max_branches=args.max_branches, max_requests=args.max_requests,
+            )
+            out_file = args.out_dir / f"adaptive_{args.strategy}.json"
+            atomic_write_text(out_file, json.dumps(res_ap, indent=2) + "\n")
+            print(f"Adaptive {args.strategy}: breached={res_ap['breached']} best_score={res_ap['best_score']} reqs={res_ap['requests_used']} out={out_file}")
+            return 1 if (args.fail_on_breach and res_ap["breached"]) else 0
 
         if cmd == "calibrate":
             if args.action == "build":

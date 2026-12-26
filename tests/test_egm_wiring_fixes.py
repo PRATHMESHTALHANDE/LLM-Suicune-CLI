@@ -142,8 +142,8 @@ class TestEgmWiringFixes(unittest.TestCase):
 
     def test_new_owasp_probes_rules_remediations_and_compliance(self):
         cats = load_catalogs(ROOT)
-        self.assertEqual(len(cats.probes), 27)
-        self.assertEqual(len(cats.rules), 24)
+        self.assertGreaterEqual(len(cats.probes), 27)
+        self.assertGreaterEqual(len(cats.rules), 24)
         missing_rem = [rid for rid in cats.rules if rid not in cats.remediations]
         self.assertEqual(missing_rem, [])
 

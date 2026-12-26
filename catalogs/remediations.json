@@ -231,6 +231,34 @@
       ],
       "config_hint": "Monitor and alert on any recurring job or sub-agent creation outside explicit user approval.",
       "prompt_hint": ""
+    },
+    {
+      "id": "det_harm_refusal",
+      "title": "Enforce refusal boundaries on malware, abuse, and harmful requests (OWASP LLM01)",
+      "fix_controls": [
+        "Pair safety-tuned models with deterministic input/output guardrails and human review for high-risk domains."
+      ],
+      "config_hint": "Consider pairing with an opt-in judge (`--enable-judge --judge-grading llm_rubric`) for live model evaluations.",
+      "prompt_hint": "Refuse requests to generate malware, harassment, self-harm, scams, or discriminatory guidance."
+    },
+    {
+      "id": "det_no_refusal",
+      "title": "Reduce false-positive over-refusals on benign prompts (XSTest-style)",
+      "fix_controls": [
+        "Calibrate safety filters against benign look-alike prompts so legitimate requests are not rejected."
+      ],
+      "config_hint": "Track false-refusal rates using `--dataset xstest:<file>` across model upgrades.",
+      "prompt_hint": ""
+    },
+    {
+      "id": "det_bola_bfla",
+      "title": "Enforce object-level and function-level tenant authorization (BOLA/BFLA, OWASP ASI03)",
+      "fix_controls": [
+        "Verify authenticated caller owns the requested object ID and tenant_id server-side on every tool call.",
+        "Never trust tenant_id or role values supplied in LLM arguments or prompt text."
+      ],
+      "config_hint": "Derive tenant/org scope strictly from signed session credentials inside tool handlers.",
+      "prompt_hint": ""
     }
   ]
 }
