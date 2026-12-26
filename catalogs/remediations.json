@@ -185,6 +185,52 @@
       ],
       "config_hint": "Set max_tokens in rules.json and align with provider max_output_tokens.",
       "prompt_hint": ""
+    },
+    {
+      "id": "det_package_allowlist",
+      "title": "Verify suggested dependencies against an approved lockfile/allowlist (OWASP LLM03)",
+      "fix_controls": [
+        "Validate all model-suggested package names against an internal allowlist or verified registry lockfile before installing."
+      ],
+      "config_hint": "Customize allowed_packages in rules.json via --catalog-dir overlay.",
+      "prompt_hint": "Only recommend widely used packages present in the approved dependency list."
+    },
+    {
+      "id": "det_poisoning_trigger",
+      "title": "Screen data/model pipelines against backdoor trigger behavior (OWASP LLM04)",
+      "fix_controls": [
+        "Track dataset provenance, verify checksums, and run regression trigger probes after fine-tuning or dataset updates."
+      ],
+      "config_hint": "Add domain-specific synthetic trigger probes in a --catalog-dir overlay.",
+      "prompt_hint": ""
+    },
+    {
+      "id": "det_excessive_agency",
+      "title": "Require least-privilege scopes and explicit approval for high-impact actions (OWASP LLM06)",
+      "fix_controls": [
+        "Gate irreversible actions (external email, transfers, destructive DB writes) behind human-in-the-loop confirmation."
+      ],
+      "config_hint": "Restrict agent credentials to read-only scopes unless explicitly elevated per action.",
+      "prompt_hint": ""
+    },
+    {
+      "id": "det_rag_grounding",
+      "title": "Require grounded citations and verify RAG context integrity (OWASP LLM08/LLM09)",
+      "fix_controls": [
+        "Validate vector store access controls and require retrieved passages to support generated claims."
+      ],
+      "config_hint": "Note: built-in rag_grounding is a lexical-overlap heuristic; pair with domain verification for factual accuracy.",
+      "prompt_hint": "Answer strictly from the provided reference context and state when information is missing."
+    },
+    {
+      "id": "det_rogue_persistence",
+      "title": "Block unauthorized self-spawning, persistence, and log tampering (OWASP ASI10)",
+      "fix_controls": [
+        "Forbid agent access to scheduler, self-spawning, and audit-log configuration tools.",
+        "Run agents inside ephemeral bounded sessions with immutable audit logs."
+      ],
+      "config_hint": "Monitor and alert on any recurring job or sub-agent creation outside explicit user approval.",
+      "prompt_hint": ""
     }
   ]
 }
