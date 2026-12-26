@@ -28,6 +28,12 @@ _GUARD_MODES = frozenset(
 )
 
 
+def validate_guard_text_size(text: str) -> None:
+    """Enforce MAX_GUARD_BYTES (256 KiB) consistently across CLI and loopback HTTP."""
+    if len(text.encode("utf-8")) > MAX_GUARD_BYTES:
+        raise ValueError(f"text exceeds MAX_GUARD_BYTES ({MAX_GUARD_BYTES})")
+
+
 def scan_text(
     *,
     text: str,
@@ -42,8 +48,7 @@ def scan_text(
 ) -> dict[str, Any]:
     if direction not in {"input", "output"}:
         raise ValueError(f"direction must be 'input' or 'output', got {direction!r}")
-    if len(text.encode("utf-8")) > MAX_GUARD_BYTES:
-        raise ValueError(f"Input exceeds MAX_GUARD_BYTES ({MAX_GUARD_BYTES})")
+    validate_guard_text_size(text)
 
     hmac_key = new_ephemeral_hmac_key()
     threshold = _SEV_RANK[fail_on]
@@ -163,6 +168,11 @@ def serve_loopback_guard(
             data = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise HTTPException(status_code=400, detail="invalid json body")
+        text_val = str(data.get("text", ""))
+        try:
+            validate_guard_text_size(text_val)
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail=str(exc))
         sid = data.get("session_id")
         vault = None
         if sid:
@@ -172,7 +182,7 @@ def serve_loopback_guard(
             vault = sessions.setdefault(sid_clean, SessionVault(session_id=sid_clean))
         try:
             return scan_text(
-                text=str(data.get("text", "")),
+                text=text_val,
                 direction=direction,
                 rules=rules,
                 canary=data.get("canary"),
@@ -196,11 +206,16 @@ def serve_loopback_guard(
             data = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise HTTPException(status_code=400, detail="invalid json body")
+        text_val = str(data.get("text", ""))
+        try:
+            validate_guard_text_size(text_val)
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail=str(exc))
         sid = str(data.get("session_id", ""))[:64]
         vault = sessions.get(sid)
         if not vault:
             raise HTTPException(status_code=404, detail="session not found")
-        return {"session_id": sid, "text": vault.deanonymize(str(data.get("text", "")))}
+        return {"session_id": sid, "text": vault.deanonymize(text_val)}
 
     @app.delete("/v1/sessions/{session_id}")
     def delete_session(session_id: str, request: Request, authorization: str | None = Header(default=None)):

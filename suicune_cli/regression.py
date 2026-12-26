@@ -1,4 +1,4 @@
-"""Regression diff engine: composite key, worst-status repeat rollup, full 8-state transitions."""
+"""Regression diff engine: composite key, worst-status repeat rollup, 10 named transition states + OTHER."""
 
 from __future__ import annotations
 

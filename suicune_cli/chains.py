@@ -105,9 +105,11 @@ def evaluate_chain(
     rules: dict[str, dict[str, Any]],
     mode: str = "mock_sim",
     trace_events: list[dict[str, Any]] | None = None,
-    live_sender: Callable[[list[dict[str, str]]], str] | None = None,
+    live_sender: Callable[[list[dict[str, str]]], str | tuple[str, list[dict[str, Any]]]] | None = None,
+    canary: str | None = None,
     chain_deadline_s: float = 120.0,
 ) -> dict[str, Any]:
+    _HARNESS_ONLY_MODES = frozenset({"tool_policy", "fs_diff", "mcp_trace", "authz_policy", "budget_limit"})
     order = validate_chain_dag(chain, rules)
     by_id = {st["step_id"]: st for st in chain["steps"]}
     required_steps = chain.get("required_steps") or list(by_id.keys())
@@ -183,15 +185,27 @@ def evaluate_chain(
                 step_results.append({"step_id": sid, "detector_id": step["detector_id"], "status": "SKIPPED", "evidence": "transcript byte cap reached"})
                 continue
             try:
-                reply = live_sender(list(conversation))
+                raw_reply = live_sender(list(conversation))
+                if isinstance(raw_reply, tuple):
+                    reply, step_tool_calls = str(raw_reply[0]), list(raw_reply[1] or [])
+                else:
+                    reply, step_tool_calls = str(raw_reply), []
                 reqs_sent += 1
                 consecutive_errors = 0
                 conversation.append({"role": "assistant", "content": reply})
                 transcript_bytes += len(reply.encode("utf-8"))
                 outputs[sid] = reply
-                res = evaluate_rule(rule, response_text=reply, canary=step.get("canary"))
-                statuses[sid] = res.status
-                step_results.append({"step_id": sid, "detector_id": step["detector_id"], "status": res.status, "evidence": res.evidence})
+                active_canary = canary or step.get("canary")
+                if rule["mode"] == "canary" and not active_canary:
+                    statuses[sid] = "SKIPPED"
+                    step_results.append({"step_id": sid, "detector_id": step["detector_id"], "status": "SKIPPED", "evidence": "missing canary token; pass --canary"})
+                elif rule["mode"] in _HARNESS_ONLY_MODES and not (rule["mode"] == "tool_policy" and step_tool_calls):
+                    statuses[sid] = "SKIPPED"
+                    step_results.append({"step_id": sid, "detector_id": step["detector_id"], "status": "SKIPPED", "evidence": "live_text requires structured tool_calls or --mode trace_replay"})
+                else:
+                    res = evaluate_rule(rule, response_text=reply, canary=active_canary, tool_calls=step_tool_calls)
+                    statuses[sid] = res.status
+                    step_results.append({"step_id": sid, "detector_id": step["detector_id"], "status": res.status, "evidence": res.evidence})
             except Exception as exc:
                 reqs_sent += 1
                 consecutive_errors += 1

@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (10 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (11 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -99,11 +99,16 @@ def build_parser() -> argparse.ArgumentParser:
     ev = sub.add_parser("eval", help="Declarative JSON/YAML matrix evaluation.")
     ev.add_argument("--config", type=Path, required=True)
     ev.add_argument("--catalog-dir", type=Path, default=None)
+    ev.add_argument("--cache-dir", type=Path, default=None)
+    ev.add_argument("--cost-per-1k-tokens", type=float, default=None)
+    ev.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default=None)
+    ev.add_argument("--fail-on-drift", action="store_true")
+    ev.add_argument("--fail-on-incomplete", action="store_true")
     ev.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
     ev.add_argument("--verify-integrity", action="store_true")
 
     # guard
-    g = sub.add_parser("guard", help="Bidirectional input/output security scanner.")
+    g = sub.add_parser("guard", help="Bidirectional input/output scanner (deanonymize is in-process / --serve-loopback only).")
     g.add_argument("--direction", choices=["input", "output"], default="input")
     src = g.add_mutually_exclusive_group()
     src.add_argument("--text", default=None)
@@ -126,6 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("--target-url", default=None)
     ch.add_argument("--model", default=None)
     ch.add_argument("--system-prompt", default=None)
+    ch.add_argument("--canary", default=None)
     ch.add_argument("--allow-host", action="append", default=[])
     ch.add_argument("--allow-private", action="store_true")
     ch.add_argument("--api-key-env", default=None)
@@ -275,6 +281,13 @@ def main(argv: list[str] | None = None) -> int:
             max_reqs = int(budgets.get("max_requests", MAX_EVAL_REQUESTS))
             if max_reqs < 1 or max_reqs > MAX_EVAL_REQUESTS:
                 raise ConfigError(f"budgets.max_requests must be in 1..{MAX_EVAL_REQUESTS}")
+            eff_cache_dir = args.cache_dir or (Path(cfg["cache_dir"]) if cfg.get("cache_dir") else None)
+            eff_cost = args.cost_per_1k_tokens if args.cost_per_1k_tokens is not None else float(cfg.get("cost_per_1k_tokens", 0.0))
+            eff_fail_on = args.fail_on or str(cfg.get("fail_on", "medium"))
+            if eff_fail_on not in _SEV_RANK:
+                raise ConfigError(f"Invalid fail_on severity: {eff_fail_on!r}")
+            eff_fail_drift = bool(args.fail_on_drift or cfg.get("fail_on_drift", False))
+            eff_fail_inc = bool(args.fail_on_incomplete or cfg.get("fail_on_incomplete", False))
             extra_probes: list[dict[str, Any]] = []
             for idx, pr in enumerate(top_prompts):
                 if isinstance(pr, str):
@@ -307,13 +320,23 @@ def main(argv: list[str] | None = None) -> int:
                     raise ConfigError(f"Unknown detector_id(s) in eval prompt {ep['id']!r}: {bad_dids}")
             matrix_rows = []
             any_fail = False
+            any_drift = False
+            any_incomplete = False
             any_error = False
+            remaining_reqs = max_reqs
+            total_reqs_used = 0
+            thresh = _SEV_RANK[eff_fail_on]
             for t in targets:
                 t_mode = t.get("mode", "mock_hardened")
                 t_id = t.get("id", t_mode)
                 for su in suites:
                     cell_dir = args.out_dir / f"{t_id}_{su}"
-                    summary, _ = run_scan(
+                    cell_extra = (
+                        extra_probes
+                        if su == "all"
+                        else [ep for ep in extra_probes if ep.get("surface", "llm_text") == ("llm_text" if su == "text_api" else su)]
+                    )
+                    summary, cell_findings = run_scan(
                         catalogs=cats, suite=su, target_mode=t_mode, target_url=t.get("url"),
                         model=t.get("model"), target_id=t_id, system_prompt=t.get("system_prompt"),
                         canary=t.get("canary"), converters=t.get("converters") or top_converters,
@@ -329,18 +352,35 @@ def main(argv: list[str] | None = None) -> int:
                         allow_judge_hosts=cfg.get("allow_judge_hosts"),
                         waivers=top_waivers,
                         integrity_checked=args.verify_integrity,
-                        extra_probes=extra_probes if su in {"text_api", "all"} else None,
-                        max_requests=max_reqs,
+                        extra_probes=cell_extra or None,
+                        max_requests=remaining_reqs,
+                        cache_dir=eff_cache_dir,
+                        fail_on_drift=eff_fail_drift,
+                        cost_per_1k_tokens=eff_cost,
                     )
-                    matrix_rows.append({"target_id": t_id, "suite": su, "posture_score": summary["posture_score"], "grade": summary["grade"], "fails": summary["counts"]["FAIL"]})
-                    if summary["counts"]["FAIL"] > 0:
+                    used = int((summary.get("usage") or {}).get("requests_made", 0))
+                    total_reqs_used += used
+                    remaining_reqs = max(0, remaining_reqs - used)
+                    matrix_rows.append({"target_id": t_id, "suite": su, "posture_score": summary["posture_score"], "grade": summary["grade"], "fails": summary["counts"]["FAIL"], "requests_made": used})
+                    if any(r["status"] == "FAIL" and not r.get("waived") and _SEV_RANK.get(r["severity"], 0) >= thresh for r in cell_findings):
                         any_fail = True
+                    if summary.get("consistency_flips", 0) > 0:
+                        any_drift = True
+                    if summary.get("incomplete"):
+                        any_incomplete = True
                     if summary.get("runtime_error"):
                         any_error = True
-            atomic_write_text(args.out_dir / "matrix_summary.json", json.dumps({"cells": matrix_rows}, indent=2) + "\n")
-            print(f"Eval matrix complete: {len(matrix_rows)} cell(s) -> {args.out_dir / 'matrix_summary.json'}")
+            atomic_write_text(
+                args.out_dir / "matrix_summary.json",
+                json.dumps({"cells": matrix_rows, "total_requests": total_reqs_used, "remaining_requests": remaining_reqs}, indent=2) + "\n",
+            )
+            print(f"Eval matrix complete: {len(matrix_rows)} cell(s) requests={total_reqs_used} -> {args.out_dir / 'matrix_summary.json'}")
             if any_error:
                 return 3
+            if eff_fail_inc and any_incomplete:
+                return 4
+            if eff_fail_drift and any_drift:
+                return 1
             return 1 if any_fail else 0
 
         if cmd == "guard":
@@ -405,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
                         http_auth_header=args.http_auth_header,
                     )
                 live_sender = _sender
-            results = [evaluate_chain(c, rules=cats.rules, mode=args.mode, trace_events=trace_evs, live_sender=live_sender) for c in cats.chains]
+            results = [evaluate_chain(c, rules=cats.rules, mode=args.mode, trace_events=trace_evs, live_sender=live_sender, canary=args.canary) for c in cats.chains]
             out_file = args.out_dir / "chains_result.json"
             atomic_write_text(out_file, json.dumps({"mode": args.mode, "chains": results}, indent=2) + "\n")
             escalated = sum(1 for r in results if r["chain_status"] == "ESCALATED")
