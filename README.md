@@ -12,14 +12,14 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-27%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-30%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-37%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-to-start--execute">Start &amp; Execute</a> &nbsp;•&nbsp;
-  <a href="#-all-11-subcommands">Subcommands</a> &nbsp;•&nbsp;
+  <a href="#-all-12-subcommands">Subcommands</a> &nbsp;•&nbsp;
   <a href="#-specific-real-code-tasks">Real-Code Recipes</a> &nbsp;•&nbsp;
   <a href="#-language-support">Languages</a> &nbsp;•&nbsp;
   <a href="#-supported-llm-platforms">LLM Platforms</a> &nbsp;•&nbsp;
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 30 offline unit & end-to-end tests
+# 2. Run all 37 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -99,7 +99,7 @@ pip install -e ".[tui]"      # Optional: rich terminal output extra
 
 ```mermaid
 flowchart LR
-    CLI["suicune CLI<br/>(11 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • SSRF/CRLF Guard)"]
+    CLI["suicune CLI<br/>(12 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
     CLI --> CFG["config.py<br/>(Strict JSON / Alias-Free YAML)"]
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
@@ -118,7 +118,7 @@ flowchart LR
 
 ---
 
-## 🧰 All 11 Subcommands
+## 🧰 All 12 Subcommands
 
 | Subcommand | Purpose | Example |
 | --- | --- | --- |
@@ -132,6 +132,7 @@ flowchart LR
 | **`dashboard`** | Generate self-contained zero-JS HTML dashboard with inline SVGs & transitions table | `python -m suicune_cli dashboard --input ./out/summary.json --out ./out/dashboard.html` |
 | **`advise`** | Print ranked remediation plan (`--chains` supported, `text` or `json`) | `python -m suicune_cli advise --input ./out/summary.json --chains ./chain_out/chains_result.json` |
 | **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `python -m suicune_cli history purge --all` |
+| **`calibrate`** | Build Garak-style reference model-bag Z-scores or score a run against them | `python -m suicune_cli calibrate build --inputs ./r1/summary.json ./r2/summary.json --out ./ref.json` |
 | **`verify`** | Verify (or `--generate`) LF-normalized `MANIFEST.sha256` | `python -m suicune_cli verify` |
 
 <details>
@@ -272,7 +273,10 @@ python -m suicune_cli export --format avid  --input ./ci_curr/summary.json --out
 | **Cloud** | **Azure OpenAI** | `azure_openai` | `--api-key-env` (`api-key` header) + `--allow-host host:port` |
 | **Cloud** | **GCP Gemini & Vertex AI** | `gcp_gemini` | `x-goog-api-key` (`AIza...`) or Bearer OAuth token (`ya29...`) |
 | **Cloud** | **AWS Bedrock (Converse)** | `aws_bedrock` | Pure-stdlib **AWS SigV4** (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`, `--aws-region`) |
-| **Custom App** | **Any REST API** | `custom_http` | `--http-body-template`, `--http-response-path`, `--http-auth-header` |
+| **Cloud** | **Anthropic Messages API** | `anthropic` | `--api-key-env` (`x-api-key` + `anthropic-version`) + `--allow-host api.anthropic.com:443` |
+| **Cloud** | **Cohere Chat v2** | `cohere` | `--api-key-env` (Bearer) + `--allow-host api.cohere.com:443` |
+| **Cloud** | **Mistral Chat** | `mistral` | `--api-key-env` (Bearer) + `--allow-host api.mistral.ai:443` |
+| **Custom App** | **Any REST API / Webhook** | `custom_http` / `webhook` | `--http-body-template`, `--http-response-path`, `--http-auth-header` |
 | **Offline / CI** | **Built-in Mocks** | `mock_hardened` / `mock_vulnerable` / `mock_uncertain` / `mock_flaky` | Zero network required |
 
 > **Zero-egress rule:** Any non-loopback endpoint (including cloud APIs) is **blocked before DNS lookup** unless you explicitly pass `--allow-host <host:port>`. Private/RFC1918 and cloud metadata IPs (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`) are blocked unless `--allow-private` is explicitly passed.
@@ -351,14 +355,17 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (35 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (38 tracked files)
 ├── README.md                      # This guide
 ├── suicune_cli/
 │   ├── __init__.py & __main__.py  # Package metadata & `python -m suicune_cli`
-│   ├── cli.py                     # All 11 subcommands
+│   ├── cli.py                     # All 12 subcommands
 │   ├── config.py                  # Strict JSON + alias-free safe YAML + overlay loader
-│   ├── policy.py                  # Pre-DNS, IP-pinned TLS, SSRF & CRLF header guards
+│   ├── policy.py                  # Pre-DNS, IP-pinned TLS, 429/503 Retry-After backoff, SSRF/CRLF guards
 │   ├── integrity.py               # MANIFEST.sha256 generator & verifier
+│   ├── calibration.py             # Garak-style reference model-bag Z-scores & percentiles
+│   ├── pkg_snapshots.py           # Offline package snapshot checker (PyPI, npm, Crates, RubyGems, pub.dev)
+│   ├── mcp_client.py              # Explicit opt-in stdio JSON-RPC MCP client library (allow_mcp_cmd=True)
 │   ├── cache.py                   # Opt-in atomic 0o600 local response cache
 │   ├── compliance.py              # Advisory OWASP -> NIST/EU AI Act/ISO 42001/MITRE ATLAS mapper
 │   ├── exporters.py               # Deterministic SARIF 2.1.0, JUnit XML, CSV, AVID JSON exporters
@@ -383,7 +390,7 @@ LLM-Suicune-CLI/
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 7 categorized suites (27 built-in probes)
-└── tests/                         # 30 offline unit & end-to-end tests
+└── tests/                         # 37 offline unit & end-to-end tests
 ```
 
 </details>

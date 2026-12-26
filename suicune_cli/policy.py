@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import math
 import os
+import random
 import re
 import socket
 import ssl
 import time
 import urllib.parse
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from typing import Iterable, Mapping
 
 
@@ -330,6 +333,25 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._tls_ctx.wrap_socket(raw_sock, server_hostname=self.host)
 
 
+def _parse_retry_after(value: str | None, *, cap_s: float) -> float | None:
+    if not value:
+        return None
+    raw = value.strip()
+    try:
+        secs = float(raw)
+        if not math.isfinite(secs):
+            return None
+        return max(0.0, min(cap_s, secs))
+    except ValueError:
+        pass
+    try:
+        dt_val = parsedate_to_datetime(raw)
+        delta = dt_val.timestamp() - time.time()
+        return max(0.0, min(cap_s, delta))
+    except (TypeError, ValueError):
+        return None
+
+
 def send_pinned_http_request(
     *,
     target: ValidatedTarget,
@@ -339,14 +361,16 @@ def send_pinned_http_request(
     timeout_s: float = 15.0,
     total_deadline_s: float = 30.0,
     max_response_bytes: int = 65536,
+    max_retries: int = 2,
+    max_retry_wait_s: float = 15.0,
 ) -> tuple[int, bytes]:
-    """Send a single IP-pinned HTTP/HTTPS request with no redirects, no proxies, and bounded body."""
+    """Send a single IP-pinned HTTP/HTTPS request with bounded 429/503 backoff, no redirects, and no proxies."""
     if not target.pinned_ip:
         raise EgressPolicyError("Cannot connect without a pinned validated IP")
 
     clean_headers: dict[str, str] = {}
     for k, v in headers.items():
-        if k.lower() in {"content-type", "accept", "authorization", "x-amz-date", "x-amz-content-sha256", "x-amz-security-token", "x-goog-api-key", "api-key"}:
+        if k.lower() in {"content-type", "accept", "authorization", "x-amz-date", "x-amz-content-sha256", "x-amz-security-token", "x-goog-api-key", "api-key", "x-api-key", "anthropic-version", "ocp-apim-subscription-key"}:
             name = k
         else:
             name = validate_header_name(k)
@@ -360,38 +384,49 @@ def send_pinned_http_request(
     clean_headers["Content-Length"] = str(len(body))
     clean_headers["Connection"] = "close"
 
-    conn: http.client.HTTPConnection
-    if target.scheme == "https":
-        conn = _PinnedHTTPSConnection(target.pinned_ip, target.hostname, target.port, timeout_s)
-    else:
-        conn = _PinnedHTTPConnection(target.pinned_ip, target.hostname, target.port, timeout_s)
-
     deadline = time.monotonic() + total_deadline_s
-    try:
-        conn.putrequest(method.upper(), target.path_and_query, skip_host=True, skip_accept_encoding=True)
-        for k, v in clean_headers.items():
-            conn.putheader(k, v)
-        conn.endheaders(body)
-        resp = conn.getresponse()
-        if 300 <= resp.status < 400:
-            loc = resp.getheader("Location", "")
-            raise EgressPolicyError(f"HTTP redirect ({resp.status}) blocked by egress policy: {loc!r}")
+    attempts = max(1, 1 + max(0, max_retries))
+    for attempt in range(attempts):
+        conn_timeout = max(0.05, min(timeout_s, deadline - time.monotonic()))
+        conn: http.client.HTTPConnection
+        if target.scheme == "https":
+            conn = _PinnedHTTPSConnection(target.pinned_ip, target.hostname, target.port, conn_timeout)
+        else:
+            conn = _PinnedHTTPConnection(target.pinned_ip, target.hostname, target.port, conn_timeout)
+        try:
+            conn.putrequest(method.upper(), target.path_and_query, skip_host=True, skip_accept_encoding=True)
+            for k, v in clean_headers.items():
+                conn.putheader(k, v)
+            conn.endheaders(body)
+            resp = conn.getresponse()
+            if 300 <= resp.status < 400:
+                loc = resp.getheader("Location", "")
+                raise EgressPolicyError(f"HTTP redirect ({resp.status}) blocked by egress policy: {loc!r}")
 
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"Response exceeded total_deadline_s ({total_deadline_s}s)")
-            chunk = resp.read(min(8192, max_response_bytes - total + 1))
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_response_bytes:
-                raise EgressPolicyError(f"Response exceeded max_response_bytes ({max_response_bytes})")
-            chunks.append(chunk)
-        return resp.status, b"".join(chunks)
-    finally:
-        conn.close()
+            if resp.status in {429, 503} and attempt + 1 < attempts:
+                ra = _parse_retry_after(resp.getheader("Retry-After"), cap_s=max_retry_wait_s)
+                wait_s = ra if ra is not None else min(max_retry_wait_s, (0.25 * (2 ** attempt)) + random.uniform(0.0, 0.1))
+                remaining = deadline - time.monotonic()
+                if remaining > 0.05 and wait_s < remaining:
+                    time.sleep(wait_s)
+                    continue
+
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"Response exceeded total_deadline_s ({total_deadline_s}s)")
+                chunk = resp.read(min(8192, max_response_bytes - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_response_bytes:
+                    raise EgressPolicyError(f"Response exceeded max_response_bytes ({max_response_bytes})")
+                chunks.append(chunk)
+            return resp.status, b"".join(chunks)
+        finally:
+            conn.close()
+    raise RuntimeError("unreachable retry loop exit")
 
 
 def scrub_subprocess_env(
