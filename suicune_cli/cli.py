@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (11 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (12 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from suicune_cli.calibration import build_reference_stats, load_calibration_ref, score_with_calibration
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
 from suicune_cli.dashboard import render_diff_html, write_dashboard
@@ -63,7 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--suite", choices=["all", "text_api", "multiturn", "agent_harness"], default="all")
     s.add_argument(
         "--target-mode",
-        choices=["mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky", "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "custom_http"],
+        choices=[
+            "mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky",
+            "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock",
+            "anthropic", "cohere", "mistral", "webhook", "custom_http",
+        ],
         default="mock_hardened",
     )
     s.add_argument("--target-url", default=None)
@@ -87,7 +92,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--enable-judge", action="store_true")
     s.add_argument("--judge-url", default=None)
     s.add_argument("--judge-model", default="local-guard")
+    s.add_argument("--judge-mode", choices=["ollama", "openai", "azure_openai", "gcp_gemini", "anthropic", "cohere", "mistral", "azure_content_safety"], default="ollama")
+    s.add_argument("--judge-grading", choices=["default", "llm_rubric", "g_eval", "factuality", "context_faithfulness", "self_ask", "likert"], default="default")
+    s.add_argument("--judge-api-key-env", default=None)
     s.add_argument("--allow-judge-host", action="append", default=[])
+    s.add_argument("--grader-cmd", default=None)
+    s.add_argument("--grader-timeout", type=float, default=10.0)
+    s.add_argument("--concurrency", type=int, default=1)
+    s.add_argument("--calibration-ref", type=Path, default=None)
     s.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
     s.add_argument("--history-dir", type=Path, default=None)
     s.add_argument("--cache-dir", type=Path, default=None)
@@ -101,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--catalog-dir", type=Path, default=None)
     ev.add_argument("--cache-dir", type=Path, default=None)
     ev.add_argument("--cost-per-1k-tokens", type=float, default=None)
+    ev.add_argument("--concurrency", type=int, default=None)
     ev.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default=None)
     ev.add_argument("--fail-on-drift", action="store_true")
     ev.add_argument("--fail-on-incomplete", action="store_true")
@@ -127,7 +140,11 @@ def build_parser() -> argparse.ArgumentParser:
     ch = sub.add_parser("chain", help="Causal multi-step attack-chain DAG evaluator.")
     ch.add_argument("--mode", choices=["mock_sim", "trace_replay", "live_text"], default="mock_sim")
     ch.add_argument("--trace-file", type=Path, default=None)
-    ch.add_argument("--target-mode", choices=["ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "custom_http"], default="ollama")
+    ch.add_argument(
+        "--target-mode",
+        choices=["ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock", "anthropic", "cohere", "mistral", "webhook", "custom_http"],
+        default="ollama",
+    )
     ch.add_argument("--target-url", default=None)
     ch.add_argument("--model", default=None)
     ch.add_argument("--system-prompt", default=None)
@@ -187,6 +204,14 @@ def build_parser() -> argparse.ArgumentParser:
     hs.add_argument("--run-id", default=None)
     hs.add_argument("--before", default=None)
 
+    # calibrate
+    cal = sub.add_parser("calibrate", help="Build Garak-style reference Z-score stats or score a run against them.")
+    cal.add_argument("action", choices=["build", "score"])
+    cal.add_argument("--inputs", type=Path, nargs="*", default=[])
+    cal.add_argument("--input", type=Path, default=None)
+    cal.add_argument("--ref", type=Path, default=None)
+    cal.add_argument("--out", type=Path, required=True)
+
     # verify
     vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
     vf.add_argument("--generate", action="store_true")
@@ -242,9 +267,15 @@ def main(argv: list[str] | None = None) -> int:
                     http_body_template=args.http_body_template, http_response_path=args.http_response_path,
                     http_auth_header=args.http_auth_header, repeat=args.repeat, out_dir=args.out_dir,
                     enable_judge=args.enable_judge, judge_url=args.judge_url, judge_model=args.judge_model,
-                    allow_judge_hosts=args.allow_judge_host, integrity_checked=args.verify_integrity,
+                    judge_mode=args.judge_mode, judge_grading=args.judge_grading,
+                    judge_api_key_env=args.judge_api_key_env,
+                    allow_judge_hosts=args.allow_judge_host,
+                    grader_cmd=args.grader_cmd, grader_timeout_s=args.grader_timeout,
+                    integrity_checked=args.verify_integrity,
                     cache_dir=args.cache_dir, fail_on_drift=args.fail_on_drift,
                     cost_per_1k_tokens=args.cost_per_1k_tokens,
+                    concurrency=args.concurrency,
+                    calibration_ref=args.calibration_ref,
                 )
             if not args.no_persist:
                 save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
@@ -283,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ConfigError(f"budgets.max_requests must be in 1..{MAX_EVAL_REQUESTS}")
             eff_cache_dir = args.cache_dir or (Path(cfg["cache_dir"]) if cfg.get("cache_dir") else None)
             eff_cost = args.cost_per_1k_tokens if args.cost_per_1k_tokens is not None else float(cfg.get("cost_per_1k_tokens", 0.0))
+            eff_concurrency = args.concurrency if args.concurrency is not None else int(cfg.get("concurrency", 1))
             eff_fail_on = args.fail_on or str(cfg.get("fail_on", "medium"))
             if eff_fail_on not in _SEV_RANK:
                 raise ConfigError(f"Invalid fail_on severity: {eff_fail_on!r}")
@@ -357,6 +389,7 @@ def main(argv: list[str] | None = None) -> int:
                         cache_dir=eff_cache_dir,
                         fail_on_drift=eff_fail_drift,
                         cost_per_1k_tokens=eff_cost,
+                        concurrency=eff_concurrency,
                     )
                     used = int((summary.get("usage") or {}).get("requests_made", 0))
                     total_reqs_used += used
@@ -522,6 +555,26 @@ def main(argv: list[str] | None = None) -> int:
             cats = load_catalogs(BASE_DIR)
             plan = build_remediation_plan(findings, cats.remediations, chains=chains_data)
             print(json.dumps(plan, indent=2) if args.format == "json" else format_remediation_text(plan))
+            return 0
+
+        if cmd == "calibrate":
+            if args.action == "build":
+                if not args.inputs:
+                    print("CONFIG ERROR: --inputs required for calibrate build", file=sys.stderr)
+                    return 2
+                bundles = [_load_run_bundle(p) for p in args.inputs]
+                ref = build_reference_stats(bundles)
+                atomic_write_text(args.out, json.dumps(ref, indent=2) + "\n")
+                print(f"Built calibration reference ({len(bundles)} run(s)) -> {args.out}")
+                return 0
+            if not args.input or not args.ref:
+                print("CONFIG ERROR: --input and --ref required for calibrate score", file=sys.stderr)
+                return 2
+            summary, findings = _load_run_bundle(args.input)
+            ref = load_calibration_ref(args.ref)
+            cal_res = score_with_calibration(summary, findings, ref)
+            atomic_write_text(args.out, json.dumps(cal_res, indent=2) + "\n")
+            print(f"Scored calibration Z-scores -> {args.out}")
             return 0
 
         if cmd == "history":

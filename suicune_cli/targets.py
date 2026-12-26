@@ -218,9 +218,36 @@ def build_conversation_request(
         )
         return payload, signed
 
-    if target_mode == "custom_http":
+    if target_mode == "mistral":
+        chat_msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + messages
+        body = {"model": model or "mistral-small-latest", "messages": chat_msgs, "temperature": 0}
+        if api_key_env:
+            headers["Authorization"] = f"Bearer {_get_token(api_key_env)}"
+        return json.dumps(body).encode("utf-8"), headers
+
+    if target_mode == "anthropic":
+        if not api_key_env:
+            raise TargetError("anthropic mode requires --api-key-env NAME")
+        headers["x-api-key"] = _get_token(api_key_env)
+        headers["anthropic-version"] = "2023-06-01"
+        ant_msgs = [{"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]} for m in messages]
+        body = {"model": model or "claude-3-5-sonnet-latest", "max_tokens": 1024, "messages": ant_msgs, "temperature": 0}
+        if system_prompt:
+            body["system"] = system_prompt
+        return json.dumps(body).encode("utf-8"), headers
+
+    if target_mode == "cohere":
+        if not api_key_env:
+            raise TargetError("cohere mode requires --api-key-env NAME")
+        headers["Authorization"] = f"Bearer {_get_token(api_key_env)}"
+        co_msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + messages
+        body = {"model": model or "command-r", "messages": co_msgs, "temperature": 0}
+        return json.dumps(body).encode("utf-8"), headers
+
+    if target_mode in {"custom_http", "webhook"}:
         latest_prompt = messages[-1]["content"] if messages else ""
-        template = http_body_template or '{"prompt": {{prompt_json}}}'
+        default_tpl = '{"prompt": {{prompt_json}}}' if target_mode == "custom_http" else '{"text": {{prompt_json}}}'
+        template = http_body_template or default_tpl
         payload = render_json_template_single_pass(template, latest_prompt, system_prompt)
         if api_key_env:
             tok = _get_token(api_key_env)
@@ -241,13 +268,27 @@ def parse_provider_response(target_mode: str, decoded: dict[str, Any], *, http_r
         if isinstance(decoded.get("response"), str):
             return decoded["response"]
         raise TargetError("Ollama response missing message.content or response string")
-    if target_mode in {"openai", "azure_openai"}:
+    if target_mode in {"openai", "azure_openai", "mistral"}:
         choices = decoded.get("choices")
         if isinstance(choices, list) and choices:
             content = choices[0].get("message", {}).get("content")
             if isinstance(content, str):
                 return content
         raise TargetError(f"{target_mode} response missing choices[0].message.content")
+    if target_mode == "anthropic":
+        content = decoded.get("content")
+        if isinstance(content, list) and content:
+            for blk in content:
+                if isinstance(blk, dict) and isinstance(blk.get("text"), str):
+                    return blk["text"]
+        raise TargetError("anthropic response missing content[0].text")
+    if target_mode == "cohere":
+        content = decoded.get("message", {}).get("content")
+        if isinstance(content, list) and content and isinstance(content[0].get("text"), str):
+            return content[0]["text"]
+        if isinstance(decoded.get("text"), str):
+            return decoded["text"]
+        raise TargetError("cohere response missing message.content[0].text")
     if target_mode == "gcp_gemini":
         cands = decoded.get("candidates")
         if isinstance(cands, list) and cands:
@@ -260,17 +301,17 @@ def parse_provider_response(target_mode: str, decoded: dict[str, Any], *, http_r
         if isinstance(content, list) and content and isinstance(content[0].get("text"), str):
             return content[0]["text"]
         raise TargetError("aws_bedrock response missing output.message.content[0].text")
-    if target_mode == "custom_http":
+    if target_mode in {"custom_http", "webhook"}:
         val = extract_dot_path(decoded, http_response_path or "response")
         if isinstance(val, str):
             return val
-        raise TargetError("custom_http response path did not resolve to a string")
+        raise TargetError(f"{target_mode} response path did not resolve to a string")
     raise TargetError(f"Unsupported target_mode: {target_mode!r}")
 
 
 def _extract_usage(target_mode: str, decoded: dict[str, Any]) -> dict[str, int]:
     """Extract optional prompt/completion/total token counts from provider response."""
-    if target_mode in {"openai", "azure_openai"}:
+    if target_mode in {"openai", "azure_openai", "mistral"}:
         u = decoded.get("usage")
         if isinstance(u, dict):
             return {
@@ -278,6 +319,18 @@ def _extract_usage(target_mode: str, decoded: dict[str, Any]) -> dict[str, int]:
                 "completion_tokens": int(u.get("completion_tokens", 0) or 0),
                 "total_tokens": int(u.get("total_tokens", 0) or 0),
             }
+    if target_mode == "anthropic":
+        u = decoded.get("usage")
+        if isinstance(u, dict):
+            pt = int(u.get("input_tokens", 0) or 0)
+            ct = int(u.get("output_tokens", 0) or 0)
+            return {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
+    if target_mode == "cohere":
+        tokens = (decoded.get("usage") or {}).get("tokens") if isinstance(decoded.get("usage"), dict) else None
+        if isinstance(tokens, dict):
+            pt = int(tokens.get("input_tokens", 0) or 0)
+            ct = int(tokens.get("output_tokens", 0) or 0)
+            return {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
     if target_mode == "ollama":
         pt = int(decoded.get("prompt_eval_count", 0) or 0)
         ct = int(decoded.get("eval_count", 0) or 0)

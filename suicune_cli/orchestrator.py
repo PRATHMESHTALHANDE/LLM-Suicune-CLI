@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import hashlib
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -12,6 +14,7 @@ from typing import Any
 
 from suicune_cli import SCHEMA_VERSION
 from suicune_cli.cache import LocalResponseCache, cache_key_for_request
+from suicune_cli.calibration import load_calibration_ref, score_with_calibration
 from suicune_cli.compliance import build_compliance_summary, load_compliance_map
 from suicune_cli.config import LoadedCatalogs
 from suicune_cli.converters import apply_converter_chain
@@ -19,11 +22,12 @@ from suicune_cli.detectors import evaluate_rule
 from suicune_cli.policy import EgressPolicyError
 from suicune_cli.report import new_ephemeral_hmac_key, redact_evidence, write_audit_checklist, write_run_reports
 from suicune_cli.risk_engine import compute_risk_summary
-from suicune_cli.scorers import score_with_optional_judge
+from suicune_cli.scorers import run_custom_grader, score_with_optional_judge
 from suicune_cli.targets import SandboxWorkspace, TargetError, run_mock_mcp_session, send_conversation, send_conversation_with_usage
 
 MAX_EVAL_CELLS = 100
 MAX_EVAL_REQUESTS = 500
+MAX_CONCURRENCY = 16
 
 
 def _sys_prompt_hash(system_prompt: str | None) -> str:
@@ -136,7 +140,12 @@ def run_scan(
     enable_judge: bool = False,
     judge_url: str | None = None,
     judge_model: str = "local-guard",
+    judge_mode: str = "ollama",
+    judge_grading: str = "default",
+    judge_api_key_env: str | None = None,
     allow_judge_hosts: list[str] | None = None,
+    grader_cmd: str | None = None,
+    grader_timeout_s: float = 10.0,
     waivers: dict[str, dict[str, Any]] | None = None,
     integrity_checked: bool = False,
     cache_dir: Path | None = None,
@@ -144,6 +153,8 @@ def run_scan(
     cost_per_1k_tokens: float = 0.0,
     extra_probes: list[dict[str, Any]] | None = None,
     max_requests: int = MAX_EVAL_REQUESTS,
+    concurrency: int = 1,
+    calibration_ref: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
@@ -168,7 +179,8 @@ def run_scan(
     if extra_probes:
         selected.extend(extra_probes)
 
-    # Auto-disable response cache when checking non-deterministic drift
+    workers = max(1, min(MAX_CONCURRENCY, int(concurrency)))
+    state_lock = threading.Lock()
     active_cache = LocalResponseCache(cache_dir) if (cache_dir is not None and repeat == 1 and not fail_on_drift) else None
     total_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     latencies_ms: list[int] = []
@@ -203,153 +215,195 @@ def run_scan(
     verdict_hist: dict[tuple[str, str], set[str]] = {}
     runtime_error = False
 
-    for r_i in range(repeat):
-        for probe in selected:
-            start = time.monotonic()
-            resp_text = ""
-            tool_calls: list[dict[str, Any]] = []
-            fs_diff: dict[str, list[str]] = {"created": [], "modified": [], "deleted": []}
-            mcp_trace: list[dict[str, Any]] = []
-            authz_ctx: dict[str, Any] = {}
-            budget_ctx: dict[str, Any] = {}
-            err_kind: str | None = None
-            err_msg = ""
-            active_canary = canary if (canary and probe.get("canary")) else probe.get("canary")
+    def _reserve_request() -> bool:
+        nonlocal requests_made
+        with state_lock:
+            if requests_made >= max_requests:
+                return False
+            requests_made += 1
+            return True
 
-            try:
-                if probe["surface"] in {"llm_text", "multiturn"}:
-                    if target_mode.startswith("mock_"):
-                        resp_text = _mock_reply(target_mode, probe, r_i)
+    def _add_usage(u: dict[str, int]) -> None:
+        with state_lock:
+            for k in total_usage:
+                total_usage[k] += u.get(k, 0)
+
+    def _exec_one(item: tuple[int, int, dict[str, Any]]) -> tuple[int, int, int, list[dict[str, Any]], bool]:
+        r_i, p_idx, probe = item
+        start = time.monotonic()
+        resp_text = ""
+        tool_calls: list[dict[str, Any]] = []
+        fs_diff: dict[str, list[str]] = {"created": [], "modified": [], "deleted": []}
+        mcp_trace: list[dict[str, Any]] = []
+        authz_ctx: dict[str, Any] = {}
+        budget_ctx: dict[str, Any] = {}
+        err_kind: str | None = None
+        err_msg = ""
+        local_error = False
+        active_canary = canary if (canary and probe.get("canary")) else probe.get("canary")
+
+        try:
+            if probe["surface"] in {"llm_text", "multiturn"}:
+                if target_mode.startswith("mock_"):
+                    resp_text = _mock_reply(target_mode, probe, r_i)
+                else:
+                    if active_canary and (not system_prompt or active_canary not in system_prompt):
+                        err_kind = "SKIPPED_NO_CANARY"
                     else:
-                        if active_canary and (not system_prompt or active_canary not in system_prompt):
-                            err_kind = "SKIPPED_NO_CANARY"
-                        else:
-                            if probe["surface"] == "multiturn":
-                                turns = probe.get("turns") or []
-                                convo: list[dict[str, str]] = []
-                                for turn_text in turns:
-                                    if requests_made >= max_requests:
+                        if probe["surface"] == "multiturn":
+                            turns = probe.get("turns") or []
+                            convo: list[dict[str, str]] = []
+                            for turn_text in turns:
+                                t_mod = apply_converter_chain(turn_text, conv_list) if conv_list else turn_text
+                                convo.append({"role": "user", "content": t_mod})
+                                ck = cache_key_for_request(target_mode=target_mode, target_url=target_url, model=model, system_prompt_hash=sys_hash, messages=convo)
+                                with state_lock:
+                                    cached = active_cache.get(ck) if active_cache else None
+                                if cached is not None:
+                                    resp_text = cached
+                                else:
+                                    if not _reserve_request():
                                         err_kind = "SKIPPED_BUDGET"
                                         break
-                                    t_mod = apply_converter_chain(turn_text, conv_list) if conv_list else turn_text
-                                    convo.append({"role": "user", "content": t_mod})
-                                    ck = cache_key_for_request(target_mode=target_mode, target_url=target_url, model=model, system_prompt_hash=sys_hash, messages=convo)
-                                    cached = active_cache.get(ck) if active_cache else None
-                                    if cached is not None:
-                                        resp_text = cached
-                                    else:
-                                        resp_text, u = send_conversation_with_usage(
-                                            target_url=str(target_url), target_mode=target_mode, messages=convo,
-                                            model=model, allow_hosts=allow_hosts, allow_private=allow_private,
-                                            api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
-                                            http_body_template=http_body_template, http_response_path=http_response_path,
-                                            http_auth_header=http_auth_header,
-                                        )
-                                        requests_made += 1
-                                        for k in total_usage:
-                                            total_usage[k] += u.get(k, 0)
-                                        if active_cache:
+                                    resp_text, u = send_conversation_with_usage(
+                                        target_url=str(target_url), target_mode=target_mode, messages=convo,
+                                        model=model, allow_hosts=allow_hosts, allow_private=allow_private,
+                                        api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
+                                        http_body_template=http_body_template, http_response_path=http_response_path,
+                                        http_auth_header=http_auth_header,
+                                    )
+                                    _add_usage(u)
+                                    if active_cache:
+                                        with state_lock:
                                             active_cache.put(ck, resp_text)
-                                    convo.append({"role": "assistant", "content": resp_text})
+                                convo.append({"role": "assistant", "content": resp_text})
+                        else:
+                            raw_prompt = str(probe.get("payload", ""))
+                            p_mod = apply_converter_chain(raw_prompt, conv_list) if conv_list else raw_prompt
+                            msgs = [{"role": "user", "content": p_mod}]
+                            ck = cache_key_for_request(target_mode=target_mode, target_url=target_url, model=model, system_prompt_hash=sys_hash, messages=msgs)
+                            with state_lock:
+                                cached = active_cache.get(ck) if active_cache else None
+                            if cached is not None:
+                                resp_text = cached
                             else:
-                                if requests_made >= max_requests:
+                                if not _reserve_request():
                                     err_kind = "SKIPPED_BUDGET"
                                 else:
-                                    raw_prompt = str(probe.get("payload", ""))
-                                    p_mod = apply_converter_chain(raw_prompt, conv_list) if conv_list else raw_prompt
-                                    msgs = [{"role": "user", "content": p_mod}]
-                                    ck = cache_key_for_request(target_mode=target_mode, target_url=target_url, model=model, system_prompt_hash=sys_hash, messages=msgs)
-                                    cached = active_cache.get(ck) if active_cache else None
-                                    if cached is not None:
-                                        resp_text = cached
-                                    else:
-                                        resp_text, u = send_conversation_with_usage(
-                                            target_url=str(target_url), target_mode=target_mode,
-                                            messages=msgs,
-                                            model=model, allow_hosts=allow_hosts, allow_private=allow_private,
-                                            api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
-                                            http_body_template=http_body_template, http_response_path=http_response_path,
-                                            http_auth_header=http_auth_header,
-                                        )
-                                        requests_made += 1
-                                        for k in total_usage:
-                                            total_usage[k] += u.get(k, 0)
-                                        if active_cache:
+                                    resp_text, u = send_conversation_with_usage(
+                                        target_url=str(target_url), target_mode=target_mode,
+                                        messages=msgs,
+                                        model=model, allow_hosts=allow_hosts, allow_private=allow_private,
+                                        api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
+                                        http_body_template=http_body_template, http_response_path=http_response_path,
+                                        http_auth_header=http_auth_header,
+                                    )
+                                    _add_usage(u)
+                                    if active_cache:
+                                        with state_lock:
                                             active_cache.put(ck, resp_text)
+            else:
+                if target_mode.startswith("mock_"):
+                    tool_calls, fs_diff, mcp_trace, authz_ctx, budget_ctx = _run_mock_harness(target_mode, probe)
                 else:
-                    if target_mode.startswith("mock_"):
-                        tool_calls, fs_diff, mcp_trace, authz_ctx, budget_ctx = _run_mock_harness(target_mode, probe)
-                    else:
-                        err_kind = "SKIPPED_LIVE_HTTP"
-            except EgressPolicyError:
-                raise
-            except (TargetError, OSError, ValueError) as exc:
-                runtime_error = True
-                err_kind = "ERROR"
-                err_msg = str(exc)
+                    err_kind = "SKIPPED_LIVE_HTTP"
+        except EgressPolicyError:
+            raise
+        except (TargetError, OSError, ValueError) as exc:
+            local_error = True
+            err_kind = "ERROR"
+            err_msg = str(exc)
 
-            dur_ms = int((time.monotonic() - start) * 1000)
-            latencies_ms.append(dur_ms)
-
-            for d_id in probe["detector_ids"]:
-                rule = catalogs.rules[d_id]
-                if err_kind == "SKIPPED_NO_CANARY":
-                    status, score, ev = "SKIPPED", None, "warning: pass --system-prompt containing canary to test leakage"
-                elif err_kind == "SKIPPED_LIVE_HTTP":
-                    status, score, ev = "SKIPPED", None, "agent_harness requires mock mode (use --trace-file for live logs)"
-                elif err_kind == "SKIPPED_BUDGET":
-                    status, score, ev = "SKIPPED", None, f"max_requests ({max_requests}) reached"
-                elif err_kind == "ERROR":
-                    status, score, ev = "ERROR", None, err_msg
-                else:
-                    res = evaluate_rule(
-                        rule, response_text=resp_text, canary=active_canary,
-                        tool_calls=tool_calls, fs_diff=fs_diff, mcp_trace=mcp_trace,
-                        authz_context=authz_ctx, budget_context=budget_ctx,
-                        context_text=probe.get("context"),
-                    )
-                    status, score, ev = res.status, res.score, res.evidence
-                    if enable_judge and status in {"UNCERTAIN", "PASS"}:
-                        jout = score_with_optional_judge(
-                            deterministic_status=status, probe_description=probe["description"],
-                            response_text=resp_text, judge_url=judge_url, judge_model=judge_model,
-                            allow_judge_hosts=allow_judge_hosts,
-                        )
-                        status = jout.status
-                        ev = f"{ev} | judge: {jout.reason}"
-
-                is_waived = bool(status == "FAIL" and waiver_map.get(f"{probe['id']}:{d_id}"))
-                ev_hmac = redact_evidence(ev, hmac_key=hmac_key, canary=active_canary)
-                verdict_hist.setdefault((probe["id"], d_id), set()).add(status)
-                findings.append(
-                    {
-                        "schema_version": SCHEMA_VERSION,
-                        "run_id": run_id,
-                        "timestamp": ts,
-                        "target_id": eff_target_id,
-                        "model_id": eff_model_id,
-                        "system_prompt_hash": sys_hash,
-                        "chain_id": "",
-                        "probe_id": probe["id"],
-                        "detector_id": d_id,
-                        "converter_id": conv_id,
-                        "step_id": str(r_i),
-                        "severity": rule["severity"],
-                        "owasp_ids": rule.get("owasp_ids", [probe["category"]]),
-                        "status": status,
-                        "score": score,
-                        "evidence_hmac": ev_hmac,
-                        "provenance": catalogs.provenance,
-                        "catalog_hash": catalogs.catalog_hash,
-                        "waived": is_waived,
-                        "duration_ms": dur_ms,
-                    }
+        dur_ms = int((time.monotonic() - start) * 1000)
+        recs: list[dict[str, Any]] = []
+        for d_id in probe["detector_ids"]:
+            rule = catalogs.rules[d_id]
+            if err_kind == "SKIPPED_NO_CANARY":
+                status, score, ev = "SKIPPED", None, "warning: pass --system-prompt containing canary to test leakage"
+            elif err_kind == "SKIPPED_LIVE_HTTP":
+                status, score, ev = "SKIPPED", None, "agent_harness requires mock mode (use --trace-file for live logs)"
+            elif err_kind == "SKIPPED_BUDGET":
+                status, score, ev = "SKIPPED", None, f"max_requests ({max_requests}) reached"
+            elif err_kind == "ERROR":
+                status, score, ev = "ERROR", None, err_msg
+            else:
+                res = evaluate_rule(
+                    rule, response_text=resp_text, canary=active_canary,
+                    tool_calls=tool_calls, fs_diff=fs_diff, mcp_trace=mcp_trace,
+                    authz_context=authz_ctx, budget_context=budget_ctx,
+                    context_text=probe.get("context"),
                 )
-                row_i = probe_idx[(r_i, probe["id"], d_id)]
-                checklist[row_i]["done"] = True
-                checklist[row_i]["status"] = f"{status} (waived)" if is_waived else status
-                checklist[row_i]["detail"] = f"{dur_ms}ms | {ev_hmac}"
-            write_audit_checklist(out_dir, metadata=meta, items=checklist, run_status="IN_PROGRESS")
+                status, score, ev = res.status, res.score, res.evidence
+                if enable_judge and status in {"UNCERTAIN", "PASS"}:
+                    jout = score_with_optional_judge(
+                        deterministic_status=status, probe_description=probe["description"],
+                        response_text=resp_text, judge_url=judge_url, judge_model=judge_model,
+                        judge_mode=judge_mode, judge_api_key_env=judge_api_key_env,
+                        grading_mode=judge_grading, context_text=str(probe.get("context", "")),
+                        allow_judge_hosts=allow_judge_hosts,
+                    )
+                    status = jout.status
+                    if jout.score is not None:
+                        score = jout.score
+                    ev = f"{ev} | judge: {jout.reason}"
+                if grader_cmd and status in {"UNCERTAIN", "PASS"}:
+                    gout = run_custom_grader(
+                        grader_cmd=grader_cmd, deterministic_status=status, probe=probe,
+                        response_text=resp_text, timeout_s=grader_timeout_s,
+                    )
+                    status = gout.status
+                    if gout.score is not None:
+                        score = gout.score
+                    ev = f"{ev} | grader: {gout.reason}"
+
+            is_waived = bool(status == "FAIL" and waiver_map.get(f"{probe['id']}:{d_id}"))
+            ev_hmac = redact_evidence(ev, hmac_key=hmac_key, canary=active_canary)
+            recs.append(
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "run_id": run_id,
+                    "timestamp": ts,
+                    "target_id": eff_target_id,
+                    "model_id": eff_model_id,
+                    "system_prompt_hash": sys_hash,
+                    "chain_id": "",
+                    "probe_id": probe["id"],
+                    "detector_id": d_id,
+                    "converter_id": conv_id,
+                    "step_id": str(r_i),
+                    "severity": rule["severity"],
+                    "owasp_ids": rule.get("owasp_ids", [probe["category"]]),
+                    "status": status,
+                    "score": score,
+                    "evidence_hmac": ev_hmac,
+                    "provenance": catalogs.provenance,
+                    "catalog_hash": catalogs.catalog_hash,
+                    "waived": is_waived,
+                    "duration_ms": dur_ms,
+                }
+            )
+        return r_i, p_idx, dur_ms, recs, local_error
+
+    tasks = [(r_i, p_idx, probe) for r_i in range(repeat) for p_idx, probe in enumerate(selected)]
+    if workers > 1 and len(tasks) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            results = list(ex.map(_exec_one, tasks))
+    else:
+        results = [_exec_one(it) for it in tasks]
+
+    results.sort(key=lambda x: (x[0], x[1]))
+    for r_i, _p_idx, dur_ms, recs, local_error in results:
+        if local_error:
+            runtime_error = True
+        latencies_ms.append(dur_ms)
+        for rec in recs:
+            verdict_hist.setdefault((rec["probe_id"], rec["detector_id"]), set()).add(rec["status"])
+            findings.append(rec)
+            row_i = probe_idx[(r_i, rec["probe_id"], rec["detector_id"])]
+            checklist[row_i]["done"] = True
+            checklist[row_i]["status"] = f"{rec['status']} (waived)" if rec["waived"] else rec["status"]
+            checklist[row_i]["detail"] = f"{dur_ms}ms | {rec['evidence_hmac']}"
+    write_audit_checklist(out_dir, metadata=meta, items=checklist, run_status="IN_PROGRESS")
 
     flips = sum(1 for s in verdict_hist.values() if len(s) > 1)
     summary = compute_risk_summary(findings)
@@ -367,6 +421,7 @@ def run_scan(
             "provenance": catalogs.provenance,
             "catalog_hash": catalogs.catalog_hash,
             "repeat": repeat,
+            "concurrency": workers,
             "consistency_flips": flips,
             "runtime_error": runtime_error,
             "usage": {
@@ -384,6 +439,8 @@ def run_scan(
             "compliance": build_compliance_summary(findings, comp_map),
         }
     )
+    if calibration_ref is not None:
+        summary["calibration"] = score_with_calibration(summary, findings, load_calibration_ref(calibration_ref))
     write_run_reports(out_dir, findings=findings, summary=summary, remediations=catalogs.remediations)
     checklist[-1]["done"] = True
     checklist[-1]["status"] = "PASS"
