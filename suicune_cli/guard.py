@@ -45,6 +45,10 @@ def scan_text(
     block_on_pii: bool = False,
     vault: SessionVault | None = None,
     deanonymize: bool = False,
+    enable_ml_scanners: bool = False,
+    ml_scanners: list[str] | None = None,
+    ml_model_dir: Any = None,
+    competitors: list[str] | None = None,
 ) -> dict[str, Any]:
     if direction not in {"input", "output"}:
         raise ValueError(f"direction must be 'input' or 'output', got {direction!r}")
@@ -84,6 +88,27 @@ def scan_text(
         )
         if _SEV_RANK["high"] >= threshold:
             blocked = True
+
+    if enable_ml_scanners and ml_scanners:
+        from suicune_cli.ml_scanners import run_ml_scanner
+
+        for sc_name in ml_scanners:
+            m_res = run_ml_scanner(
+                sc_name,
+                text=text,
+                model_dir=ml_model_dir,
+                competitors=competitors,
+            )
+            if m_res.status == "FAIL":
+                findings.append(
+                    {
+                        "rule_id": f"ml:{m_res.scanner}",
+                        "severity": "high",
+                        "evidence_hmac": redact_evidence(f"{m_res.backend}: {m_res.reason}", hmac_key=hmac_key, canary=canary),
+                    }
+                )
+                if _SEV_RANK["high"] >= threshold:
+                    blocked = True
 
     processed = text
     pii_count = 0

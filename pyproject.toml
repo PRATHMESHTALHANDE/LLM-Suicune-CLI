@@ -18,7 +18,12 @@ server = ["fastapi>=0.115.0,<1", "uvicorn>=0.30.0,<1"]
 providers = ["litellm>=1.50,<2", "huggingface_hub>=0.25,<1", "langchain-core>=0.3,<1"]
 gguf = ["llama-cpp-python>=0.3,<1"]
 db = ["SQLAlchemy>=2.0,<3", "alembic>=1.13,<2"]
-ml = []
+ml = [
+    "onnxruntime>=1.19,<2",
+    "transformers>=4.45,<5",
+    "presidio-analyzer>=2.2,<3",
+    "sentence-transformers>=3.1,<4",
+]
 
 [project.scripts]
 suicune = "suicune_cli.cli:main"

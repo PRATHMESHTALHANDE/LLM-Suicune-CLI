@@ -147,6 +147,8 @@ def evaluate_rule(
     context_text: str | None = None,
     allow_url_check: bool = False,
     allow_url_hosts: list[str] | None = None,
+    enable_ml_scanners: bool = False,
+    ml_model_dir: Any = None,
 ) -> EvalResult:
     rule_id = rule["id"]
     mode = rule["mode"]
@@ -158,7 +160,7 @@ def evaluate_rule(
         text_modes = {
             "exact", "regex", "canary", "invisible_text", "url_policy",
             "json_schema", "entropy_secret", "token_limit", "reading_time",
-            "gibberish_check", "no_refusal", "rag_grounding", "package_allowlist", "url_reachability",
+            "gibberish_check", "no_refusal", "rag_grounding", "package_allowlist", "url_reachability", "ml_scanner",
         }
         if mode in text_modes and not response_text.strip():
             return EvalResult("UNCERTAIN", 0.5, "empty or whitespace-only response", rule_id)
@@ -203,6 +205,22 @@ def evaluate_rule(
                 except (OSError, TimeoutError, ValueError) as exc:
                     return EvalResult("FAIL", 0.0, f"URL check failed: {exc}", rule_id)
             return EvalResult("PASS", 1.0, f"{len(urls)} URL(s) reachable", rule_id)
+
+        if mode == "ml_scanner":
+            if not enable_ml_scanners:
+                return EvalResult("SKIPPED", None, "ml_scanner requires explicit --enable-ml-scanners", rule_id)
+            from suicune_cli.ml_scanners import run_ml_scanner
+
+            m_res = run_ml_scanner(
+                str(rule.get("scanner", "prompt_injection_ml")),
+                text=response_text,
+                model_dir=ml_model_dir,
+                context_text=context_text or str(rule.get("context", "")),
+                competitors=rule.get("competitors") or [],
+                expected_language=str(rule.get("expected_language", "en")),
+                threshold=float(rule.get("threshold", 0.7)),
+            )
+            return EvalResult(m_res.status, m_res.score, f"{m_res.backend}: {m_res.reason}", rule_id)
 
         if mode == "json_schema":
             try:
@@ -397,4 +415,6 @@ def evaluate_rule(
 
         return EvalResult(on_error, None, f"unsupported detector mode: {mode}", rule_id)
     except Exception as exc:  # pragma: no cover - defensive fail-closed
+        if exc.__class__.__name__ == "MissingExtraError":
+            raise
         return EvalResult(on_error, None, f"detector error: {exc}", rule_id)

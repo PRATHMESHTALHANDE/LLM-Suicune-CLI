@@ -33,6 +33,7 @@ VALID_DETECTOR_MODES = frozenset(
         "rag_grounding",
         "package_allowlist",
         "url_reachability",
+        "ml_scanner",
     }
 )
 VALID_NORMALIZERS = frozenset(

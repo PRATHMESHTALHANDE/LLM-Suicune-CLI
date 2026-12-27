@@ -12,7 +12,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-46%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-51%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 46 offline unit & end-to-end tests
+# 2. Run all 51 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -94,6 +94,7 @@ pip install -e ".[tui]"      # Optional: rich terminal output extra
 pip install -e ".[db]"       # Optional: SQLAlchemy + Alembic (Postgres/Azure SQL migrations)
 pip install -e ".[providers]" # Optional: LiteLLM, Hugging Face Hub, LangChain Core
 pip install -e ".[gguf]"     # Optional: llama-cpp-python local GGUF inference
+pip install -e ".[ml]"       # Optional: ONNX Runtime, Transformers, Presidio NER, sentence-transformers
 ```
 
 ---
@@ -107,7 +108,7 @@ flowchart LR
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
     TGT --> ORC["orchestrator.py<br/>(Single • Multi-Turn • Matrix • Drift • Cache • Trace Replay)"]
-    ORC --> DET["detectors.py<br/>(19 Pure Modes + Converters + Refusal Check)"]
+    ORC --> DET["detectors.py<br/>(20 Modes + Converters + Refusal + Opt-In ML)"]
     DET --> RSK["risk_engine.py<br/>(0–100 Score • A–F Grade • Latency/Cost • Compliance)"]
     DET --> REG["regression.py<br/>(10-State Diff Matrix + OTHER • JSON/HTML)"]
     DET --> CHN["chains.py<br/>(Causal DAG Evaluator • mock/trace/live_text)"]
@@ -363,7 +364,7 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (50 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (51 tracked files)
 ├── README.md                      # This guide
 ├── migrations/                    # Alembic migration scaffold for [db] extra
 ├── suicune_cli/
@@ -381,6 +382,7 @@ LLM-Suicune-CLI/
 │   ├── adaptive.py                # Bounded Crescendo, PAIR, TAP, GOAT attacker-vs-target loops
 │   ├── campaign_db.py             # SQLite stdlib default + SQLAlchemy/Alembic campaign DB ([db])
 │   ├── providers_ext.py           # Opt-in LiteLLM, LangChain, local HF (HF_HUB_OFFLINE=1), local GGUF adapters
+│   ├── ml_scanners.py             # Opt-in offline-first ML/ONNX scanners ([ml]) + pure-stdlib cosine/ban_code/ban_competitors
 │   ├── cache.py                   # Opt-in atomic 0o600 local response cache
 │   ├── compliance.py              # Advisory OWASP -> NIST/EU AI Act/ISO 42001/MITRE ATLAS mapper
 │   ├── exporters.py               # Deterministic SARIF 2.1.0, JUnit XML, CSV, AVID JSON exporters
@@ -388,7 +390,7 @@ LLM-Suicune-CLI/
 │   ├── converters.py              # 8 bounded transforms & normalizers
 │   ├── vault.py                   # Session-isolated PII SessionVault (email, SSN, Luhn CC, phone, IBAN, IPv4)
 │   ├── guard.py                   # Bidirectional scanner + deanonymize + block-on-pii + loopback server
-│   ├── detectors.py               # 19 deterministic modes (incl. invisible_text, offline url_policy, opt-in url_reachability)
+│   ├── detectors.py               # 20 modes (18 deterministic + 2 opt-in: url_reachability, ml_scanner)
 │   ├── scorers.py                 # Opt-in offline secondary judge (no-downgrade invariant)
 │   ├── targets.py                 # Ollama, OpenAI, Azure, GCP, AWS SigV4, custom_http, mocks, usage capture
 │   ├── orchestrator.py            # Single/multi-turn, matrix, drift, latency/cost rollup, --trace-file
@@ -405,7 +407,7 @@ LLM-Suicune-CLI/
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 13 categorized suites (127 built-in probes incl. multilingual, malware-refusal, BOLA/BFLA, MCP metadata)
-└── tests/                         # 46 offline unit & end-to-end tests
+└── tests/                         # 51 offline unit & end-to-end tests
 ```
 
 </details>
