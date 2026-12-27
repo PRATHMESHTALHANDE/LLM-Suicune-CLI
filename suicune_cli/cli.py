@@ -120,6 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--model-dir", type=Path, default=None, help="Local HF model dir or .gguf file for hf_local/gguf_local")
     s.add_argument("--allow-url-check", action="store_true", help="Opt-in SSRF-guarded HEAD check for url_reachability rules")
     s.add_argument("--allow-url-host", action="append", default=[])
+    s.add_argument("--enable-ml-scanners", action="store_true", help="Opt-in offline local ML/ONNX scanners ([ml] extra)")
     s.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
     s.add_argument("--history-dir", type=Path, default=None)
     s.add_argument("--cache-dir", type=Path, default=None)
@@ -150,6 +151,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--canary", default=None)
     g.add_argument("--anonymize-pii", action="store_true")
     g.add_argument("--block-on-pii", action="store_true")
+    g.add_argument("--enable-ml-scanners", action="store_true")
+    g.add_argument("--ml-scanner", action="append", default=[])
+    g.add_argument("--model-dir", type=Path, default=None)
+    g.add_argument("--competitor", action="append", default=[])
     g.add_argument("--format", choices=["text", "json"], default="text")
     g.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
     g.add_argument("--serve-loopback", action="store_true")
@@ -359,6 +364,8 @@ def main(argv: list[str] | None = None) -> int:
                     model_dir=args.model_dir,
                     allow_url_check=args.allow_url_check,
                     allow_url_hosts=args.allow_url_host,
+                    enable_ml_scanners=args.enable_ml_scanners,
+                    ml_model_dir=args.model_dir,
                 )
             if not args.no_persist:
                 save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
@@ -529,6 +536,10 @@ def main(argv: list[str] | None = None) -> int:
                 text=text, direction=args.direction, rules=cats.rules,
                 canary=args.canary, fail_on=args.fail_on,
                 anonymize_pii=args.anonymize_pii, block_on_pii=args.block_on_pii,
+                enable_ml_scanners=args.enable_ml_scanners,
+                ml_scanners=args.ml_scanner or None,
+                ml_model_dir=args.model_dir,
+                competitors=args.competitor or None,
             )
             if args.format == "json":
                 print(json.dumps(res, indent=2))

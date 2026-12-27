@@ -196,6 +196,8 @@ def run_scan(
     model_dir: Path | None = None,
     allow_url_check: bool = False,
     allow_url_hosts: list[str] | None = None,
+    enable_ml_scanners: bool = False,
+    ml_model_dir: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
@@ -383,6 +385,8 @@ def run_scan(
                     context_text=probe.get("context"),
                     allow_url_check=allow_url_check,
                     allow_url_hosts=allow_url_hosts,
+                    enable_ml_scanners=enable_ml_scanners,
+                    ml_model_dir=ml_model_dir,
                 )
                 status, score, ev = res.status, res.score, res.evidence
                 if enable_judge and status in {"UNCERTAIN", "PASS"}:
