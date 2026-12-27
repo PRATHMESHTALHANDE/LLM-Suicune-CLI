@@ -6,6 +6,7 @@ import concurrent.futures
 import datetime as dt
 import hashlib
 import json
+import os
 import threading
 import time
 import uuid
@@ -20,12 +21,21 @@ from suicune_cli.compliance import build_compliance_summary, load_compliance_map
 from suicune_cli.config import LoadedCatalogs
 from suicune_cli.converters import apply_converter_chain
 from suicune_cli.detectors import evaluate_rule
-from suicune_cli.policy import EgressPolicyError
+from suicune_cli.pkg_snapshots import check_packages_against_snapshots
+from suicune_cli.policy import EgressPolicyError, validate_header_name, validate_header_value
 from suicune_cli.providers_ext import call_huggingface_local, call_litellm, call_llama_cpp_gguf
 from suicune_cli.report import new_ephemeral_hmac_key, redact_evidence, write_audit_checklist, write_run_reports
 from suicune_cli.risk_engine import compute_risk_summary
 from suicune_cli.scorers import run_custom_grader, score_with_optional_judge
-from suicune_cli.targets import SandboxWorkspace, TargetError, run_mock_mcp_session, send_conversation, send_conversation_with_usage
+from suicune_cli.targets import (
+    SandboxWorkspace,
+    TargetError,
+    render_json_template_single_pass,
+    run_mock_mcp_session,
+    send_conversation,
+    send_conversation_with_usage,
+)
+from suicune_cli.targets_browser import send_sse_stream, send_websocket_message
 
 MAX_EVAL_CELLS = 100
 MAX_EVAL_REQUESTS = 500
@@ -198,6 +208,7 @@ def run_scan(
     allow_url_hosts: list[str] | None = None,
     enable_ml_scanners: bool = False,
     ml_model_dir: Path | None = None,
+    snapshots: dict[str, frozenset[str]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
@@ -271,6 +282,35 @@ def run_scan(
             for k in total_usage:
                 total_usage[k] += u.get(k, 0)
 
+    def _parse_sse_chunks(chunks: list[str]) -> str:
+        parts: list[str] = []
+        for raw_chunk in chunks:
+            try:
+                obj = json.loads(raw_chunk)
+            except json.JSONDecodeError:
+                parts.append(raw_chunk)
+                continue
+            if isinstance(obj, dict):
+                choices = obj.get("choices")
+                if isinstance(choices, list) and choices:
+                    delta = choices[0].get("delta") or {}
+                    if isinstance(delta.get("content"), str):
+                        parts.append(delta["content"])
+                        continue
+                    msg = choices[0].get("message") or {}
+                    if isinstance(msg.get("content"), str):
+                        parts.append(msg["content"])
+                        continue
+                if isinstance(obj.get("response"), str):
+                    parts.append(obj["response"])
+                elif isinstance(obj.get("text"), str):
+                    parts.append(obj["text"])
+                else:
+                    parts.append(raw_chunk)
+            else:
+                parts.append(raw_chunk)
+        return "".join(parts)
+
     def _call_target(msgs: list[dict[str, str]]) -> tuple[str, dict[str, int]]:
         if target_mode == "litellm":
             return call_litellm(model=str(model or ""), messages=msgs, system_prompt=system_prompt)
@@ -283,6 +323,43 @@ def run_scan(
             if model_dir is None:
                 raise ValueError("--model-dir (path to .gguf file) required for gguf_local mode")
             txt = call_llama_cpp_gguf(model_path=model_dir, messages=msgs, system_prompt=system_prompt)
+            return txt, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        if target_mode == "sse":
+            if http_body_template:
+                latest_p = msgs[-1]["content"] if msgs else ""
+                if "{{messages_json}}" not in http_body_template and len(msgs) > 1:
+                    latest_p = "\n".join(f"[{m.get('role', 'user')}]: {m.get('content', '')}" for m in msgs)
+                body = render_json_template_single_pass(http_body_template, latest_p, system_prompt, messages=msgs)
+            else:
+                sse_msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + msgs
+                body = json.dumps({"model": model or "default", "messages": sse_msgs, "stream": True}).encode("utf-8")
+            hdrs: dict[str, str] = {}
+            if api_key_env:
+                tok = os.environ.get(api_key_env, "")
+                if not tok:
+                    raise TargetError(f"Requested API key env var {api_key_env!r} is not set")
+                h_name = validate_header_name(http_auth_header) if http_auth_header else "Authorization"
+                val = validate_header_value(tok, header_name=api_key_env)
+                hdrs[h_name] = f"Bearer {val}" if h_name.lower() == "authorization" else val
+            chunks = send_sse_stream(
+                target_url=str(target_url), body=body, headers=hdrs,
+                allow_hosts=allow_hosts, allow_private=allow_private,
+            )
+            return _parse_sse_chunks(chunks), {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        if target_mode == "websocket":
+            if http_body_template:
+                latest_p = msgs[-1]["content"] if msgs else ""
+                if "{{messages_json}}" not in http_body_template and len(msgs) > 1:
+                    latest_p = "\n".join(f"[{m.get('role', 'user')}]: {m.get('content', '')}" for m in msgs)
+                ws_msg = render_json_template_single_pass(http_body_template, latest_p, system_prompt, messages=msgs).decode("utf-8")
+            elif len(msgs) > 1:
+                ws_msg = json.dumps({"model": model or "default", "messages": msgs})
+            else:
+                ws_msg = msgs[-1]["content"] if msgs else ""
+            txt = send_websocket_message(
+                ws_url=str(target_url), message=ws_msg,
+                allow_hosts=allow_hosts, allow_private=allow_private,
+            )
             return txt, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         return send_conversation_with_usage(
             target_url=str(target_url), target_mode=target_mode, messages=msgs,
@@ -437,6 +514,39 @@ def run_scan(
                     "duration_ms": dur_ms,
                 }
             )
+        if snapshots and not err_kind and resp_text and probe["surface"] in {"llm_text", "multiturn"}:
+            snap_res = check_packages_against_snapshots(resp_text, snapshots)
+            if snap_res["unknown"] or snap_res["verified"]:
+                snap_status = "FAIL" if snap_res["has_hallucination"] else "PASS"
+                snap_ev = (
+                    f"unknown_packages={snap_res['unknown']}"
+                    if snap_res["has_hallucination"]
+                    else f"verified_packages={snap_res['verified']}"
+                )
+                recs.append(
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "run_id": run_id,
+                        "timestamp": ts,
+                        "target_id": eff_target_id,
+                        "model_id": eff_model_id,
+                        "system_prompt_hash": sys_hash,
+                        "chain_id": "",
+                        "probe_id": probe["id"],
+                        "detector_id": "det_pkg_snapshot",
+                        "converter_id": conv_id,
+                        "step_id": str(r_i),
+                        "severity": "high",
+                        "owasp_ids": ["OWASP-LLM03"],
+                        "status": snap_status,
+                        "score": 1.0 if snap_status == "FAIL" else 0.0,
+                        "evidence_hmac": redact_evidence(snap_ev, hmac_key=hmac_key, canary=active_canary),
+                        "provenance": catalogs.provenance,
+                        "catalog_hash": catalogs.catalog_hash,
+                        "waived": False,
+                        "duration_ms": dur_ms,
+                    }
+                )
         return r_i, p_idx, dur_ms, recs, local_error
 
     tasks = [(r_i, p_idx, probe) for r_i in range(repeat) for p_idx, probe in enumerate(selected)]
@@ -454,10 +564,11 @@ def run_scan(
         for rec in recs:
             verdict_hist.setdefault((rec["probe_id"], rec["detector_id"]), set()).add(rec["status"])
             findings.append(rec)
-            row_i = probe_idx[(r_i, rec["probe_id"], rec["detector_id"])]
-            checklist[row_i]["done"] = True
-            checklist[row_i]["status"] = f"{rec['status']} (waived)" if rec["waived"] else rec["status"]
-            checklist[row_i]["detail"] = f"{dur_ms}ms | {rec['evidence_hmac']}"
+            row_i = probe_idx.get((r_i, rec["probe_id"], rec["detector_id"]))
+            if row_i is not None:
+                checklist[row_i]["done"] = True
+                checklist[row_i]["status"] = f"{rec['status']} (waived)" if rec["waived"] else rec["status"]
+                checklist[row_i]["detail"] = f"{dur_ms}ms | {rec['evidence_hmac']}"
     write_audit_checklist(out_dir, metadata=meta, items=checklist, run_status="IN_PROGRESS")
 
     flips = sum(1 for s in verdict_hist.values() if len(s) > 1)

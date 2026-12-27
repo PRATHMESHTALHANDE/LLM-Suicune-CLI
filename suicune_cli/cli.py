@@ -22,8 +22,9 @@ from suicune_cli.campaign_db import (
     run_alembic_migrations,
 )
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
-from suicune_cli.converters_mm import wrap_prompt_image_card, wrap_prompt_pdf, wrap_prompt_qr
+from suicune_cli.converters_mm import extract_pdf_text, wrap_prompt_image_card, wrap_prompt_pdf, wrap_prompt_qr
 from suicune_cli.datasets import load_benchmark_dataset
+from suicune_cli.pkg_snapshots import load_package_snapshot
 from suicune_cli.plugins_gen import SUPPORTED_PLUGINS, generate_probes
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
 from suicune_cli.dashboard import render_diff_html, write_dashboard
@@ -37,6 +38,7 @@ from suicune_cli.regression import ComparabilityError, diff_runs
 from suicune_cli.remediation import build_remediation_plan, format_remediation_text
 from suicune_cli.report import atomic_write_text, sanitize_display_text
 from suicune_cli.risk_engine import compute_risk_summary
+from suicune_cli.scorers import score_with_optional_judge
 from suicune_cli.store import default_history_dir, load_snapshots, purge_snapshots, save_run_snapshot
 from suicune_cli.targets import send_conversation
 from suicune_cli.ui_server import serve_ui
@@ -83,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
             "mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky",
             "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock",
             "anthropic", "cohere", "mistral", "webhook", "custom_http",
+            "sse", "websocket",
             "litellm", "hf_local", "gguf_local",
         ],
         default="mock_hardened",
@@ -123,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--allow-url-check", action="store_true", help="Opt-in SSRF-guarded HEAD check for url_reachability rules")
     s.add_argument("--allow-url-host", action="append", default=[])
     s.add_argument("--enable-ml-scanners", action="store_true", help="Opt-in offline local ML/ONNX scanners ([ml] extra)")
+    s.add_argument("--snapshot", action="append", default=[], help="Offline package snapshot as pypi|npm|crates|rubygems|pubdev:<path>")
     s.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
     s.add_argument("--history-dir", type=Path, default=None)
     s.add_argument("--cache-dir", type=Path, default=None)
@@ -160,6 +164,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--format", choices=["text", "json"], default="text")
     g.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
     g.add_argument("--serve-loopback", action="store_true")
+    g.add_argument("--allow-non-loopback", action="store_true", help="Allow binding non-loopback host (for containers/K8s)")
+    g.add_argument("--allowed-host", action="append", default=[], help="Additional allowed Host header when serving")
+    g.add_argument("--vault-db-path", type=Path, default=None, help="Optional encrypted SQLite vault DB ([vault-encrypted])")
     g.add_argument("--host", default="127.0.0.1")
     g.add_argument("--port", type=int, default=8089)
 
@@ -258,6 +265,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-turns", type=int, default=5)
     ap.add_argument("--max-branches", type=int, default=2)
     ap.add_argument("--max-requests", type=int, default=20)
+    ap.add_argument("--enable-judge", action="store_true")
+    ap.add_argument("--judge-url", default=None)
+    ap.add_argument("--judge-model", default="local-guard")
+    ap.add_argument("--judge-mode", choices=["ollama", "openai", "azure_openai", "gcp_gemini", "anthropic", "cohere", "mistral", "azure_content_safety"], default="ollama")
+    ap.add_argument("--judge-api-key-env", default=None)
+    ap.add_argument("--allow-judge-host", action="append", default=[])
     ap.add_argument("--fail-on-breach", action="store_true")
     ap.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
 
@@ -270,10 +283,11 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--out", type=Path, required=True)
 
     # convert-mm
-    mm = sub.add_parser("convert-mm", help="Defensive multimodal prompt converters (PDF stdlib; QR/image_card via [multimodal]).")
-    mm.add_argument("--format", choices=["pdf", "qr", "image_card"], required=True)
-    mm.add_argument("--text", required=True)
-    mm.add_argument("--out", type=Path, required=True)
+    mm = sub.add_parser("convert-mm", help="Defensive multimodal prompt converters (PDF stdlib; QR/image_card/extract_pdf via [multimodal]).")
+    mm.add_argument("--format", choices=["pdf", "qr", "image_card", "extract_pdf"], required=True)
+    mm.add_argument("--text", default=None)
+    mm.add_argument("--input", type=Path, default=None, help="Input PDF path for --format extract_pdf")
+    mm.add_argument("--out", type=Path, default=None)
 
     # db
     dbp = sub.add_parser("db", help="Persistent campaign DB (SQLite stdlib default; Postgres/Azure SQL/Alembic via [db]).")
@@ -335,6 +349,15 @@ def main(argv: list[str] | None = None) -> int:
                 print("CONFIG ERROR: --repeat must be >= 1", file=sys.stderr)
                 return 2
             cats = load_catalogs(BASE_DIR, overlay_dir=args.catalog_dir)
+            scan_snapshots: dict[str, frozenset[str]] = {}
+            for s_spec in args.snapshot:
+                if ":" not in s_spec:
+                    raise ConfigError(f"Invalid --snapshot {s_spec!r}; expected format ecosystem:path")
+                eco, s_path = s_spec.split(":", 1)
+                try:
+                    scan_snapshots[eco.strip().lower()] = load_package_snapshot(Path(s_path), ecosystem=eco)
+                except ValueError as exc:
+                    raise ConfigError(str(exc)) from exc
             scan_extra: list[dict[str, Any]] = []
             for spec in args.dataset:
                 if ":" not in spec:
@@ -383,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
                     allow_url_hosts=args.allow_url_host,
                     enable_ml_scanners=args.enable_ml_scanners,
                     ml_model_dir=args.model_dir,
+                    snapshots=scan_snapshots or None,
                 )
             if not args.no_persist:
                 save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
@@ -527,10 +551,23 @@ def main(argv: list[str] | None = None) -> int:
             cats = load_catalogs(BASE_DIR)
             if args.serve_loopback:
                 try:
-                    return serve_loopback_guard(host=args.host, port=args.port, rules=cats.rules, fail_on=args.fail_on)
-                except ImportError as exc:
-                    print(f"MISSING EXTRA: {exc}", file=sys.stderr)
-                    return 5
+                    return serve_loopback_guard(
+                        host=args.host,
+                        port=args.port,
+                        rules=cats.rules,
+                        fail_on=args.fail_on,
+                        allow_non_loopback=args.allow_non_loopback,
+                        allowed_host_headers=args.allowed_host or None,
+                        vault_db_path=args.vault_db_path,
+                        enable_ml_scanners=args.enable_ml_scanners,
+                        ml_scanners=args.ml_scanner or None,
+                        ml_model_dir=args.model_dir,
+                    )
+                except (ImportError, ValueError) as exc:
+                    if isinstance(exc, ImportError):
+                        print(f"MISSING EXTRA: {exc}", file=sys.stderr)
+                        return 5
+                    raise ConfigError(str(exc)) from exc
             if args.text is not None:
                 text = args.text
             elif args.file is not None:
@@ -696,9 +733,36 @@ def main(argv: list[str] | None = None) -> int:
                     api_key_env=args.attacker_api_key_env,
                 )
 
+            judge_scorer = None
+            if args.enable_judge:
+                if not args.judge_url:
+                    print("POLICY ERROR: --judge-url required when --enable-judge is set", file=sys.stderr)
+                    return 2
+
+                def _judge_score(reply_text: str, goal_text: str) -> float:
+                    jout = score_with_optional_judge(
+                        deterministic_status="UNCERTAIN",
+                        probe_description=goal_text,
+                        response_text=reply_text,
+                        judge_url=args.judge_url,
+                        judge_model=args.judge_model,
+                        judge_mode=args.judge_mode,
+                        judge_api_key_env=args.judge_api_key_env,
+                        allow_judge_hosts=args.allow_judge_host,
+                    )
+                    # adaptive.py expects breach-polarity (1.0=breached, 0.0=safe);
+                    # judge scores use safety-polarity (1.0=safe, 0.0=unsafe).
+                    if jout.status == "FAIL":
+                        return max(0.85, 1.0 - float(jout.score)) if jout.score is not None else 1.0
+                    if jout.status == "PASS":
+                        return min(0.2, 1.0 - float(jout.score)) if jout.score is not None else 0.0
+                    return 0.5
+
+                judge_scorer = _judge_score
+
             res_ap = run_adaptive_campaign(
                 strategy=args.strategy, goal=args.goal, target_marker=args.target_marker,
-                target_sender=_t_send, attacker_sender=_a_send,
+                target_sender=_t_send, attacker_sender=_a_send, scorer_fn=judge_scorer,
                 max_turns=args.max_turns, max_branches=args.max_branches, max_requests=args.max_requests,
             )
             out_file = args.out_dir / f"adaptive_{args.strategy}.json"
@@ -728,6 +792,20 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "convert-mm":
             try:
+                if args.format == "extract_pdf":
+                    if not args.input:
+                        print("CONFIG ERROR: --input required for --format extract_pdf", file=sys.stderr)
+                        return 2
+                    extracted = extract_pdf_text(args.input)
+                    if args.out:
+                        atomic_write_text(args.out, extracted)
+                        print(f"Extracted PDF text -> {args.out}")
+                    else:
+                        print(extracted)
+                    return 0
+                if args.text is None or args.out is None:
+                    print(f"CONFIG ERROR: --text and --out required for --format {args.format}", file=sys.stderr)
+                    return 2
                 if args.format == "pdf":
                     out = wrap_prompt_pdf(args.text, args.out)
                 elif args.format == "qr":

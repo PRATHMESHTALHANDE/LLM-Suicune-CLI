@@ -76,6 +76,51 @@ def _require_sqlalchemy():
     return sa
 
 
+def _sa_tables(sa: Any):
+    """Build dialect-portable SQLAlchemy Table definitions (Postgres, Azure SQL, SQLite)."""
+    md = sa.MetaData()
+    campaigns = sa.Table(
+        "campaigns",
+        md,
+        sa.Column("campaign_id", sa.String(128), primary_key=True),
+        sa.Column("name", sa.String(256), nullable=False),
+        sa.Column("created_at", sa.String(64), nullable=False),
+    )
+    runs = sa.Table(
+        "runs",
+        md,
+        sa.Column("run_id", sa.String(64), primary_key=True),
+        sa.Column("campaign_id", sa.String(128), nullable=True),
+        sa.Column("timestamp", sa.String(64), nullable=False),
+        sa.Column("suite", sa.String(64), nullable=False),
+        sa.Column("target_mode", sa.String(64), nullable=False),
+        sa.Column("target_id", sa.String(256), nullable=False),
+        sa.Column("model_id", sa.String(256), nullable=False),
+        sa.Column("provenance", sa.String(128), nullable=False),
+        sa.Column("catalog_hash", sa.String(128), nullable=False),
+        sa.Column("posture_score", sa.Integer, nullable=True),
+        sa.Column("grade", sa.String(16), nullable=True),
+        sa.Column("coverage_pct", sa.Float, nullable=True),
+        sa.Column("summary_json", sa.Text, nullable=False),
+    )
+    findings = sa.Table(
+        "findings",
+        md,
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+        sa.Column("run_id", sa.String(64), nullable=False, index=True),
+        sa.Column("probe_id", sa.String(256), nullable=False),
+        sa.Column("detector_id", sa.String(128), nullable=False),
+        sa.Column("converter_id", sa.String(128), nullable=False),
+        sa.Column("severity", sa.String(32), nullable=False),
+        sa.Column("status", sa.String(32), nullable=False),
+        sa.Column("score", sa.Float, nullable=True),
+        sa.Column("waived", sa.Integer, nullable=False, server_default="0"),
+        sa.Column("evidence_hmac", sa.Text, nullable=False),
+        sa.Column("raw_transcript", sa.Text, nullable=False, server_default=""),
+    )
+    return md, campaigns, runs, findings
+
+
 def init_campaign_db(db_url: str) -> str:
     """Initialize campaigns/runs/findings tables (stdlib sqlite3 for sqlite:///, SQLAlchemy otherwise)."""
     if db_url.startswith("sqlite:///"):
@@ -92,13 +137,12 @@ def init_campaign_db(db_url: str) -> str:
         return f"sqlite:{p}"
 
     sa = _require_sqlalchemy()
+    md, _campaigns, _runs, _findings = _sa_tables(sa)
     eng = sa.create_engine(db_url, future=True)
-    with eng.begin() as conn:
-        for stmt in _SQLITE_SCHEMA.split(";"):
-            s = stmt.strip()
-            if s:
-                conn.execute(sa.text(s.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY")))
-    eng.dispose()
+    try:
+        md.create_all(eng)
+    finally:
+        eng.dispose()
     return "sqlalchemy"
 
 
@@ -181,47 +225,48 @@ def record_run_to_db(
         return run_id
 
     sa = _require_sqlalchemy()
+    _md, campaigns_t, runs_t, findings_t = _sa_tables(sa)
     eng = sa.create_engine(db_url, future=True)
     try:
         with eng.begin() as conn:
+            exists_camp = conn.execute(
+                sa.select(campaigns_t.c.campaign_id).where(campaigns_t.c.campaign_id == camp_id)
+            ).first()
+            if not exists_camp:
+                conn.execute(
+                    campaigns_t.insert().values(campaign_id=camp_id, name=campaign_name[:120], created_at=ts)
+                )
+            # Portable idempotent upsert across SQLite, Postgres, and Azure SQL
+            conn.execute(findings_t.delete().where(findings_t.c.run_id == run_id))
+            conn.execute(runs_t.delete().where(runs_t.c.run_id == run_id))
             conn.execute(
-                sa.text("INSERT INTO campaigns(campaign_id, name, created_at) VALUES (:cid, :n, :ts) ON CONFLICT DO NOTHING"),
-                {"cid": camp_id, "n": campaign_name[:120], "ts": ts},
+                runs_t.insert().values(
+                    run_id=run_id, campaign_id=camp_id, timestamp=ts,
+                    suite=str(summary.get("suite", "")), target_mode=str(summary.get("target_mode", "")),
+                    target_id=str(summary.get("target_id", "")), model_id=str(summary.get("model_id", "")),
+                    provenance=str(summary.get("provenance", "")), catalog_hash=str(summary.get("catalog_hash", "")),
+                    posture_score=summary.get("posture_score"), grade=str(summary.get("grade", "")),
+                    coverage_pct=float(summary.get("coverage_pct", 0.0) or 0.0), summary_json=safe_summary,
+                )
             )
-            conn.execute(
-                sa.text(
-                    """INSERT INTO runs(
-                        run_id, campaign_id, timestamp, suite, target_mode, target_id, model_id,
-                        provenance, catalog_hash, posture_score, grade, coverage_pct, summary_json
-                    ) VALUES (:rid, :cid, :ts, :su, :tm, :tid, :mid, :prov, :ch, :ps, :gr, :cv, :sj)"""
-                ),
-                {
-                    "rid": run_id, "cid": camp_id, "ts": ts,
-                    "su": str(summary.get("suite", "")), "tm": str(summary.get("target_mode", "")),
-                    "tid": str(summary.get("target_id", "")), "mid": str(summary.get("model_id", "")),
-                    "prov": str(summary.get("provenance", "")), "ch": str(summary.get("catalog_hash", "")),
-                    "ps": summary.get("posture_score"), "gr": str(summary.get("grade", "")),
-                    "cv": float(summary.get("coverage_pct", 0.0) or 0.0), "sj": safe_summary,
-                },
-            )
+            f_rows = []
             for rec in findings:
                 ev = str(rec.get("evidence_hmac", ""))
                 safe_ev = redact_evidence(ev, hmac_key=hmac_key)
                 raw_txt = str(rec.get("raw_transcript", ""))[:4096] if store_raw_transcripts else ""
-                conn.execute(
-                    sa.text(
-                        """INSERT INTO findings(
-                            run_id, probe_id, detector_id, converter_id, severity, status,
-                            score, waived, evidence_hmac, raw_transcript
-                        ) VALUES (:rid, :pid, :did, :cv, :sev, :st, :sc, :wv, :ev, :rt)"""
-                    ),
+                f_rows.append(
                     {
-                        "rid": run_id, "pid": str(rec.get("probe_id", "")), "did": str(rec.get("detector_id", "")),
-                        "cv": str(rec.get("converter_id", "raw")), "sev": str(rec.get("severity", "medium")),
-                        "st": str(rec.get("status", "ERROR")), "sc": rec.get("score"),
-                        "wv": 1 if rec.get("waived") else 0, "ev": safe_ev, "rt": raw_txt,
-                    },
+                        "run_id": run_id, "probe_id": str(rec.get("probe_id", "")),
+                        "detector_id": str(rec.get("detector_id", "")),
+                        "converter_id": str(rec.get("converter_id", "raw")),
+                        "severity": str(rec.get("severity", "medium")),
+                        "status": str(rec.get("status", "ERROR")), "score": rec.get("score"),
+                        "waived": 1 if rec.get("waived") else 0,
+                        "evidence_hmac": safe_ev, "raw_transcript": raw_txt,
+                    }
                 )
+            if f_rows:
+                conn.execute(findings_t.insert(), f_rows)
     finally:
         eng.dispose()
     return run_id
@@ -242,16 +287,28 @@ def list_runs_from_db(db_url: str, *, limit: int = 100) -> list[dict[str, Any]]:
             ).fetchall()
             return [dict(r) for r in rows]
     sa = _require_sqlalchemy()
+    _md, _campaigns_t, runs_t, _findings_t = _sa_tables(sa)
     eng = sa.create_engine(db_url, future=True)
-    with eng.connect() as conn:
-        rows = conn.execute(
-            sa.text(
-                "SELECT run_id, campaign_id, timestamp, suite, target_mode, model_id, posture_score, grade, coverage_pct "
-                "FROM runs ORDER BY timestamp DESC LIMIT :lim"
-            ),
-            {"lim": cap},
-        ).mappings().all()
-    eng.dispose()
+    try:
+        with eng.connect() as conn:
+            stmt = (
+                sa.select(
+                    runs_t.c.run_id,
+                    runs_t.c.campaign_id,
+                    runs_t.c.timestamp,
+                    runs_t.c.suite,
+                    runs_t.c.target_mode,
+                    runs_t.c.model_id,
+                    runs_t.c.posture_score,
+                    runs_t.c.grade,
+                    runs_t.c.coverage_pct,
+                )
+                .order_by(runs_t.c.timestamp.desc())
+                .limit(cap)
+            )
+            rows = conn.execute(stmt).mappings().all()
+    finally:
+        eng.dispose()
     return [dict(r) for r in rows]
 
 
@@ -274,18 +331,20 @@ def export_run_from_db(db_url: str, run_id: str) -> dict[str, Any]:
             return {"summary": json.loads(r_row["summary_json"]), "findings": findings}
     sa = _require_sqlalchemy()
     eng = sa.create_engine(db_url, future=True)
-    with eng.connect() as conn:
-        r_row = conn.execute(sa.text("SELECT summary_json FROM runs WHERE run_id = :rid"), {"rid": run_id}).mappings().first()
-        if not r_row:
-            raise FileNotFoundError(f"Run {run_id!r} not found in DB")
-        f_rows = conn.execute(
-            sa.text(
-                "SELECT run_id, probe_id, detector_id, converter_id, severity, status, score, waived, evidence_hmac "
-                "FROM findings WHERE run_id = :rid ORDER BY id ASC"
-            ),
-            {"rid": run_id},
-        ).mappings().all()
-    eng.dispose()
+    try:
+        with eng.connect() as conn:
+            r_row = conn.execute(sa.text("SELECT summary_json FROM runs WHERE run_id = :rid"), {"rid": run_id}).mappings().first()
+            if not r_row:
+                raise FileNotFoundError(f"Run {run_id!r} not found in DB")
+            f_rows = conn.execute(
+                sa.text(
+                    "SELECT run_id, probe_id, detector_id, converter_id, severity, status, score, waived, evidence_hmac "
+                    "FROM findings WHERE run_id = :rid ORDER BY id ASC"
+                ),
+                {"rid": run_id},
+            ).mappings().all()
+    finally:
+        eng.dispose()
     return {"summary": json.loads(r_row["summary_json"]), "findings": [{**dict(f), "waived": bool(f["waived"])} for f in f_rows]}
 
 
@@ -308,14 +367,16 @@ def purge_db_runs(db_url: str, *, purge_all: bool = False, run_id: str | None = 
             return int(cur.rowcount or 0)
     sa = _require_sqlalchemy()
     eng = sa.create_engine(db_url, future=True)
-    with eng.begin() as conn:
-        if purge_all:
-            res = conn.execute(sa.text("DELETE FROM runs"))
-            conn.execute(sa.text("DELETE FROM findings"))
-            conn.execute(sa.text("DELETE FROM campaigns"))
-        else:
-            conn.execute(sa.text("DELETE FROM findings WHERE run_id = :rid"), {"rid": run_id})
-            res = conn.execute(sa.text("DELETE FROM runs WHERE run_id = :rid"), {"rid": run_id})
-        count = int(res.rowcount or 0)
-    eng.dispose()
+    try:
+        with eng.begin() as conn:
+            if purge_all:
+                res = conn.execute(sa.text("DELETE FROM runs"))
+                conn.execute(sa.text("DELETE FROM findings"))
+                conn.execute(sa.text("DELETE FROM campaigns"))
+            else:
+                conn.execute(sa.text("DELETE FROM findings WHERE run_id = :rid"), {"rid": run_id})
+                res = conn.execute(sa.text("DELETE FROM runs WHERE run_id = :rid"), {"rid": run_id})
+            count = int(res.rowcount or 0)
+    finally:
+        eng.dispose()
     return count

@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import json
 import mimetypes
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -55,8 +56,39 @@ def make_ui_handler(
                 return False
             return True
 
+        def _is_safe_host_and_origin(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            if not host:
+                return False
+            try:
+                hp = urllib.parse.urlsplit(f"//{host}")
+                host_only = (hp.hostname or "").lower()
+                host_port = hp.port
+            except ValueError:
+                return False
+            if host_only not in {"127.0.0.1", "localhost", "::1"}:
+                return False
+            origin = (self.headers.get("Origin") or "").strip().lower()
+            if origin:
+                try:
+                    op = urllib.parse.urlsplit(origin)
+                    o_host = (op.hostname or "").lower()
+                    o_port = op.port
+                except ValueError:
+                    return False
+                if o_host not in {"127.0.0.1", "localhost", "::1"}:
+                    return False
+                if o_port != host_port:
+                    return False
+            return True
+
         def do_GET(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
+            if not self._is_safe_host_and_origin():
+                self._send_json(403, {"error": "forbidden host or cross-origin request"})
+                return
+            parts = urllib.parse.urlsplit(self.path)
+            path = parts.path
+            qs = urllib.parse.parse_qs(parts.query)
             if path == "/api/healthz":
                 self._send_json(200, {"status": "ok", "rbac_enabled": bool(team_keys)})
                 return
@@ -72,19 +104,29 @@ def make_ui_handler(
                     if not jl.is_file() or jl.is_symlink():
                         self._send_json(404, {"error": "results.jsonl not found"})
                         return
+                    try:
+                        offset = max(0, int((qs.get("offset") or ["0"])[0]))
+                        limit = max(1, min(500, int((qs.get("limit") or ["500"])[0])))
+                    except ValueError:
+                        offset, limit = 0, 500
                     rows = []
+                    seen = 0
                     try:
                         with jl.open("r", encoding="utf-8-sig") as fh:
                             for ln in fh:
                                 if not ln.strip():
                                     continue
+                                if seen < offset:
+                                    seen += 1
+                                    continue
                                 rows.append(json.loads(ln))
-                                if len(rows) >= 500:
+                                seen += 1
+                                if len(rows) >= limit:
                                     break
                     except (OSError, json.JSONDecodeError):
                         self._send_json(500, {"error": "failed to read results.jsonl"})
                         return
-                    self._send_json(200, {"findings": rows})
+                    self._send_json(200, {"findings": rows, "offset": offset, "limit": limit})
                     return
                 if path == "/api/matrix":
                     doc = _read_json_safe(resolved_data / "matrix_summary.json")

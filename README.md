@@ -12,7 +12,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-60%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-69%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
@@ -36,7 +36,7 @@
   <tr>
     <td align="center" width="33%">
       <h3>Zero-Dep Core</h3>
-      <p>Runs with <strong>Python 3.10+ standard library only</strong>. Optional extras (<code>[yaml]</code>, <code>[tui]</code>, <code>[server]</code>) are strictly opt-in.</p>
+      <p>Runs with <strong>Python 3.10+ standard library only</strong>. Optional extras (<code>[yaml]</code>, <code>[tui]</code>, <code>[server]</code>, <code>[providers]</code>, <code>[gguf]</code>, <code>[db]</code>, <code>[ml]</code>, <code>[multimodal]</code>, <code>[browser]</code>, <code>[vault-encrypted]</code>) are strictly opt-in.</p>
     </td>
     <td align="center" width="33%">
       <h3>Zero Hidden Egress</h3>
@@ -355,7 +355,7 @@ python -m suicune_cli export --format avid  --input ./ci_curr/summary.json --out
 - **Strictly defensive:** All built-in probes, multi-turn sequences, and attack chains use **inert synthetic markers** (`CANARY-SUICUNE-9F3A`, `OVERRIDE_OK`, mock sandbox tools) — zero malware, zero exploits, zero telemetry.
 - **No DNS-rebinding TOCTOU:** `policy.py` pins the validated IP inside a custom `http.client` subclass while preserving `Host`, TLS SNI, and certificate verification (`TLSv1.2+`, `CERT_REQUIRED`).
 - **No raw secrets at rest:** Ephemeral per-run CSPRNG HMAC key redacts canaries, API keys (`sk-`, `AKIA`, `ghp_`, `github_pat_`, `AIza`, `ya29.`, JWTs, private-key headers), emails, SSNs, and credit cards as `[REDACTED_<KIND> hmac:<12-hex>]`.
-- **No SQLite secret sink:** Run history uses atomic owner-only JSON snapshots (`temp file + fsync + os.replace`).
+- **No default SQLite secret sink:** Default run history (`store.py`) uses atomic owner-only JSON snapshots (`temp file + fsync + os.replace`); optional `db` and `vault_store` commands use SQLite only when explicitly requested (with HMAC-redacted evidence / AES-256-GCM encryption).
 - **No unsafe code/deserialization:** Zero `eval()`, `exec()`, `pickle`, `shell=True`, or `urllib.request`; YAML loader rejects `AliasEvent` (billion-laughs protection).
 - **Tamper detection:** `MANIFEST.sha256` hashes `suicune_cli/` and `catalogs/` with LF normalization (unsigned drift detection; regenerate via `python -m suicune_cli verify --generate` after intentional edits).
 
@@ -369,7 +369,7 @@ LLM-Suicune-CLI/
 ├── assets/banner.jpg              # README banner artwork
 ├── .gitattributes                 # Enforce LF for stable MANIFEST.sha256 hashing
 ├── .gitignore
-├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
+├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server], [providers], [gguf], [db], [ml], [multimodal], [browser], [vault-encrypted]
 ├── LICENSE                        # MIT License
 ├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (56 tracked files)
 ├── README.md                      # This guide
@@ -416,12 +416,12 @@ LLM-Suicune-CLI/
 │   ├── dashboard.py               # Zero-JS static HTML dashboard + standalone HTML diff + SHA-256 CSP
 │   └── report.py                  # audit_checklist.md, summary.json, report.md, results.jsonl, HMAC redaction
 ├── catalogs/
-│   ├── rules.json                 # 27 deterministic rules
-│   ├── remediations.json          # 27/27 dedicated remediation entries
+│   ├── rules.json                 # 29 rules (27 deterministic + det_ml_prompt_injection + det_url_reachability)
+│   ├── remediations.json          # 29/29 dedicated remediation entries
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 13 categorized suites (127 built-in probes incl. multilingual, malware-refusal, BOLA/BFLA, MCP metadata)
-└── tests/                         # 60 offline unit & end-to-end tests
+└── tests/                         # 69 offline unit & end-to-end tests
 ```
 
 </details>

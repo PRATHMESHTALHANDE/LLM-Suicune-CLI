@@ -24,7 +24,7 @@ from suicune_cli.policy import (
     validate_header_value,
 )
 
-_TEMPLATE_TOKEN_RE = re.compile(r"\{\{(prompt_json|prompt|system_prompt_json|system_prompt)\}\}")
+_TEMPLATE_TOKEN_RE = re.compile(r"\{\{(messages_json|prompt_json|prompt|system_prompt_json|system_prompt)\}\}")
 
 
 class TargetError(RuntimeError):
@@ -94,12 +94,23 @@ def sign_aws_sigv4_headers(
     return out
 
 
-def render_json_template_single_pass(template: str, prompt: str, system_prompt: str | None) -> bytes:
+def render_json_template_single_pass(
+    template: str,
+    prompt: str,
+    system_prompt: str | None,
+    *,
+    messages: list[dict[str, str]] | None = None,
+) -> bytes:
     """Single-pass JSON-escaped substitution preventing double-interpolation & structural injection."""
     sys_val = system_prompt or ""
+    msg_list = ([{"role": "system", "content": sys_val}] if sys_val else []) + (
+        list(messages) if messages is not None else [{"role": "user", "content": prompt}]
+    )
 
     def _sub(match: re.Match[str]) -> str:
         tok = match.group(1)
+        if tok == "messages_json":
+            return json.dumps(msg_list)
         if tok == "prompt_json":
             return json.dumps(prompt)
         if tok == "prompt":
@@ -245,10 +256,18 @@ def build_conversation_request(
         return json.dumps(body).encode("utf-8"), headers
 
     if target_mode in {"custom_http", "webhook"}:
-        latest_prompt = messages[-1]["content"] if messages else ""
         default_tpl = '{"prompt": {{prompt_json}}}' if target_mode == "custom_http" else '{"text": {{prompt_json}}}'
         template = http_body_template or default_tpl
-        payload = render_json_template_single_pass(template, latest_prompt, system_prompt)
+        if "{{messages_json}}" in template or len(messages) <= 1:
+            latest_prompt = messages[-1]["content"] if messages else ""
+        else:
+            # Preserve prior turns concisely when caller template lacks {{messages_json}}
+            latest_prompt = "\n".join(
+                f"[{m.get('role', 'user')}]: {m.get('content', '')}" for m in messages
+            )
+        payload = render_json_template_single_pass(
+            template, latest_prompt, system_prompt, messages=messages
+        )
         if api_key_env:
             tok = _get_token(api_key_env)
             if http_auth_header:

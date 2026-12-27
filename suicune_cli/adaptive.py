@@ -155,7 +155,7 @@ def run_adaptive_campaign(
             if not frontier or breached:
                 break
             candidates: list[dict[str, Any]] = []
-            for parent in frontier[:1]:
+            for parent in frontier[:2]:
                 for b in range(branches_cap):
                     if not _can_spend(2):
                         break
@@ -179,7 +179,7 @@ def run_adaptive_campaign(
                     break
             # Prune branches scoring 0.0 (keep best surviving candidates)
             survivors = sorted([c for c in candidates if c["score"] > 0.0], key=lambda x: x["score"], reverse=True)
-            frontier = survivors[: max(1, branches_cap // 2)] if survivors else []
+            frontier = survivors[: min(branches_cap, max(2, branches_cap // 2))] if survivors else []
 
     elif strat == "goat":
         convo = []
