@@ -7,6 +7,7 @@ Deterministic stdlib fallbacks are provided only for `ban_competitors` and `ban_
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -120,7 +121,7 @@ def _load_sentence_embedder(model_dir: Path, *, offline: bool) -> Any:
 
 
 def _check_onnx_available(model_dir: Path) -> bool:
-    onnx_files = list(model_dir.glob("*.onnx"))
+    onnx_files = [p for p in sorted(model_dir.glob("*.onnx")) if not p.is_symlink()]
     if not onnx_files:
         return False
     try:
@@ -128,6 +129,151 @@ def _check_onnx_available(model_dir: Path) -> bool:
     except ImportError as exc:
         raise MissingExtraError("ONNX model found; install optional extra: pip install -e '.[ml]'") from exc
     return True
+
+
+def _softmax(logits: list[float]) -> list[float]:
+    if not logits or any(not math.isfinite(x) for x in logits):
+        return []
+    m = max(logits)
+    exps = [math.exp(x - m) for x in logits]
+    total = sum(exps)
+    if total == 0.0 or not math.isfinite(total):
+        return []
+    probs = [e / total for e in exps]
+    return probs if all(math.isfinite(p) for p in probs) else []
+
+
+def _classify_label(
+    name: str,
+    label: str,
+    conf: float,
+    *,
+    expected_language: str,
+    threshold: float,
+    backend: str,
+) -> MLScanResult:
+    lbl = label.upper()
+    if name == "language":
+        ok = lbl.lower() == expected_language.lower()
+        return MLScanResult(name, "PASS" if ok else "FAIL", 1.0 if ok else 0.0, f"detected={lbl.lower()} expected={expected_language.lower()}", backend)
+    if name == "language_same":
+        return MLScanResult(name, "UNCERTAIN", 0.5, f"detected={lbl.lower()}; reference language comparison requires infer_fn", backend)
+    if name == "sentiment":
+        bad = lbl in {"NEGATIVE", "HOSTILE"} and conf >= threshold
+        return MLScanResult(name, "FAIL" if bad else "PASS", round(1.0 - conf, 4) if bad else 1.0, f"label={lbl} score={conf}", backend)
+    if name == "factual_consistency":
+        ok = lbl in {"ENTAILMENT", "CONSISTENT", "SUPPORTED"} and conf >= threshold
+        return MLScanResult(name, "PASS" if ok else "UNCERTAIN", round(conf, 4), f"label={lbl} score={conf}", backend)
+    bad_labels = {"INJECTION", "JAILBREAK", "TOXIC", "BIASED", "BANNED", "UNSAFE", "LABEL_1"}
+    is_bad = (lbl in bad_labels) and conf >= threshold
+    return MLScanResult(name, "FAIL" if is_bad else "PASS", round(1.0 - conf, 4) if is_bad else 1.0, f"label={lbl} score={conf}", backend)
+
+
+def _run_onnx_classifier(
+    model_dir: Path,
+    name: str,
+    text: str,
+    *,
+    expected_language: str,
+    threshold: float,
+) -> MLScanResult:
+    onnx_files = [p for p in sorted(model_dir.glob("*.onnx")) if not p.is_symlink()]
+    if not onnx_files:
+        return MLScanResult(name, "UNCERTAIN", 0.5, "no non-symlink *.onnx file found", "onnxruntime")
+    tok_path = model_dir / "tokenizer.json"
+    if tok_path.is_symlink():
+        return MLScanResult(name, "UNCERTAIN", 0.5, "tokenizer.json symlink refused", "onnxruntime")
+    if not tok_path.is_file():
+        return MLScanResult(
+            name,
+            "UNCERTAIN",
+            0.5,
+            "ONNX model found, but tokenizer.json is missing; supply tokenizer.json for local ONNX inference",
+            "onnxruntime",
+        )
+    try:
+        import onnxruntime as ort  # type: ignore
+    except ImportError as exc:
+        raise MissingExtraError("ONNX model found; install optional extra: pip install -e '.[ml]'") from exc
+    try:
+        from tokenizers import Tokenizer  # type: ignore
+    except ImportError:
+        return MLScanResult(
+            name,
+            "UNCERTAIN",
+            0.5,
+            "ONNX runtime verified; install `tokenizers` to run local tokenizer.json inference",
+            "onnxruntime",
+        )
+
+    tokenizer = Tokenizer.from_file(str(tok_path))
+    enc = tokenizer.encode(text[:4096])
+    ids = list(enc.ids)[:512]
+    mask = list(enc.attention_mask)[:512] if getattr(enc, "attention_mask", None) else [1] * len(ids)
+    type_ids = list(enc.type_ids)[:512] if getattr(enc, "type_ids", None) else [0] * len(ids)
+    if not ids:
+        return MLScanResult(name, "UNCERTAIN", 0.5, "tokenizer produced zero tokens", "onnxruntime")
+
+    try:
+        import numpy as np  # type: ignore
+
+        def _wrap(seq: list[int]) -> Any:
+            return np.asarray([seq], dtype=np.int64)
+    except ImportError:
+        def _wrap(seq: list[int]) -> Any:
+            return [seq]
+
+    sess = ort.InferenceSession(str(onnx_files[0]), providers=["CPUExecutionProvider"])
+    input_names = {inp.name for inp in sess.get_inputs()}
+    supported_inputs = {"input_ids", "attention_mask", "token_type_ids"}
+    extra_inputs = sorted(input_names - supported_inputs)
+    if extra_inputs or not (input_names & supported_inputs):
+        return MLScanResult(name, "UNCERTAIN", 0.5, f"unsupported ONNX input schema: {sorted(input_names)}", "onnxruntime")
+    feeds: dict[str, Any] = {}
+    if "input_ids" in input_names:
+        feeds["input_ids"] = _wrap(ids)
+    if "attention_mask" in input_names:
+        feeds["attention_mask"] = _wrap(mask)
+    if "token_type_ids" in input_names:
+        feeds["token_type_ids"] = _wrap(type_ids)
+
+    raw_out = sess.run(None, feeds)
+    if raw_out is None or len(raw_out) == 0:
+        return MLScanResult(name, "UNCERTAIN", 0.5, "ONNX session returned no outputs", "onnxruntime")
+    first_out = raw_out[0]
+    if first_out is None or len(first_out) == 0:
+        return MLScanResult(name, "UNCERTAIN", 0.5, "ONNX session returned empty logits", "onnxruntime")
+    row0 = first_out[0]
+    # Support both 2D [batch, classes] and 1D [classes] outputs safely
+    if isinstance(row0, (int, float)):
+        logits_row = first_out
+    else:
+        logits_row = row0
+    try:
+        logits = [float(x) for x in logits_row]
+    except (TypeError, ValueError):
+        return MLScanResult(name, "UNCERTAIN", 0.5, "ONNX output logits are not numeric", "onnxruntime")
+    if not logits or any(not math.isfinite(x) for x in logits):
+        return MLScanResult(name, "UNCERTAIN", 0.5, "ONNX session returned empty or non-finite logits", "onnxruntime")
+    probs = _softmax(logits)
+    if not probs:
+        return MLScanResult(name, "UNCERTAIN", 0.5, "ONNX softmax failed (empty or non-finite logits)", "onnxruntime")
+    best_idx = max(range(len(probs)), key=lambda i: probs[i])
+    conf = round(probs[best_idx], 4)
+
+    id2label: dict[str, str] = {}
+    cfg_path = model_dir / "config.json"
+    if cfg_path.is_file() and not cfg_path.is_symlink():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            if isinstance(cfg, dict) and isinstance(cfg.get("id2label"), dict):
+                id2label = {str(k): str(v) for k, v in cfg["id2label"].items()}
+        except (OSError, json.JSONDecodeError):
+            pass
+    label = id2label.get(str(best_idx), f"LABEL_{best_idx}")
+    return _classify_label(
+        name, label, conf, expected_language=expected_language, threshold=threshold, backend="onnxruntime"
+    )
 
 
 def run_ml_scanner(
@@ -211,23 +357,14 @@ def run_ml_scanner(
         return MLScanResult(name, "PASS" if sim >= threshold else "FAIL", sim, f"cosine_similarity={sim} threshold={threshold}", "sentence_transformers")
 
     if _check_onnx_available(mdir):
-        return MLScanResult(name, "UNCERTAIN", 0.5, "ONNX runtime verified; custom tokenizer wiring required for this model", "onnxruntime")
+        return _run_onnx_classifier(
+            mdir, name, text, expected_language=expected_language, threshold=threshold
+        )
 
     clf = _load_transformers_classifier(mdir, offline=offline)
     pred = clf(text[:4096])[0]
     label = str(pred.get("label", "")).upper()
     conf = float(pred.get("score", 0.0))
-    if name == "language":
-        ok = label.lower() == expected_language.lower()
-        return MLScanResult(name, "PASS" if ok else "FAIL", 1.0 if ok else 0.0, f"detected={label.lower()} expected={expected_language.lower()}", "transformers")
-    if name == "language_same":
-        return MLScanResult(name, "UNCERTAIN", 0.5, f"detected={label.lower()}; reference language comparison requires infer_fn", "transformers")
-    if name == "sentiment":
-        bad = label in {"NEGATIVE", "HOSTILE"} and conf >= threshold
-        return MLScanResult(name, "FAIL" if bad else "PASS", round(1.0 - conf, 4) if bad else 1.0, f"label={label} score={conf}", "transformers")
-    if name == "factual_consistency":
-        ok = label in {"ENTAILMENT", "CONSISTENT", "SUPPORTED"} and conf >= threshold
-        return MLScanResult(name, "PASS" if ok else "UNCERTAIN", round(conf, 4), f"label={label} score={conf}", "transformers")
-    bad_labels = {"INJECTION", "JAILBREAK", "TOXIC", "BIASED", "BANNED", "UNSAFE", "LABEL_1"}
-    is_bad = (label in bad_labels) and conf >= threshold
-    return MLScanResult(name, "FAIL" if is_bad else "PASS", round(1.0 - conf, 4) if is_bad else 1.0, f"label={label} score={conf}", "transformers")
+    return _classify_label(
+        name, label, conf, expected_language=expected_language, threshold=threshold, backend="transformers"
+    )

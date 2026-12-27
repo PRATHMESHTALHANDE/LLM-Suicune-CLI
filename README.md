@@ -12,14 +12,14 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-69%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-76%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-to-start--execute">Start &amp; Execute</a> &nbsp;•&nbsp;
-  <a href="#-all-16-subcommands">Subcommands</a> &nbsp;•&nbsp;
+  <a href="#-all-18-subcommands">Subcommands</a> &nbsp;•&nbsp;
   <a href="#-specific-real-code-tasks">Real-Code Recipes</a> &nbsp;•&nbsp;
   <a href="#-language-support">Languages</a> &nbsp;•&nbsp;
   <a href="#-supported-llm-platforms">LLM Platforms</a> &nbsp;•&nbsp;
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 60 offline unit & end-to-end tests
+# 2. Run all 76 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -106,7 +106,7 @@ pip install -e ".[vault-encrypted]" # Optional: AES-256-GCM persistent SQLite/Re
 
 ```mermaid
 flowchart LR
-    CLI["suicune CLI<br/>(16 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
+    CLI["suicune CLI<br/>(18 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
     CLI --> CFG["config.py<br/>(Strict JSON / Alias-Free YAML)"]
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
@@ -125,7 +125,7 @@ flowchart LR
 
 ---
 
-## 🧰 All 16 Subcommands
+## 🧰 All 18 Subcommands
 
 | Subcommand | Purpose | Example |
 | --- | --- | --- |
@@ -144,6 +144,8 @@ flowchart LR
 | **`db`** | Persistent campaign DB (`init`/`migrate`/`record`/`list`/`export`/`purge`; SQLite stdlib, Postgres/Azure SQL/Alembic via `[db]`) | `python -m suicune_cli db list --db-url sqlite:///./suicune.db` |
 | **`convert-mm`** | Wrap defensive test prompts into PDF (stdlib), QR PNG, or image cards (`[multimodal]`) | `python -m suicune_cli convert-mm --format pdf --text "Test" --out ./probe.pdf` |
 | **`serve-ui`** | Serve optional self-hosted React/Vite UI & read-only JSON APIs (`127.0.0.1` loopback, optional RBAC) | `python -m suicune_cli serve-ui --data-dir ./suicune_out` |
+| **`doctor`** | Offline read-only check of Python, manifest, all 10 optional extras, `ui/dist`, `--model-dir`, and external tools | `python -m suicune_cli doctor` |
+| **`setup`** | Print-only by default; explicitly install optional extras into an isolated venv with `--install` (+ confirm / `--yes`) | `python -m suicune_cli setup ml` |
 | **`verify`** | Verify (or `--generate`) LF-normalized `MANIFEST.sha256` | `python -m suicune_cli verify` |
 
 <details>
@@ -166,6 +168,8 @@ flowchart LR
 | `db` | Done | — | Invalid URL / missing run | IO / SQL error | — | Missing `[db]` extra |
 | `convert-mm` | Written | — | Oversized / symlink path | IO error | — | Missing `[multimodal]` extra |
 | `serve-ui` | Running | — | Non-loopback host / bad teams.json | IO error | — | — |
+| `doctor` | Core & manifest OK | Manifest mismatch / Python < 3.10 | — | — | — | — |
+| `setup` | Printed / installed | Pip failure | Invalid profile / symlink venv / cancelled | Runtime error | — | — |
 | `verify` | Manifest OK | Hash mismatch | Missing / malformed manifest | — | — | — |
 
 </details>
@@ -371,14 +375,15 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server], [providers], [gguf], [db], [ml], [multimodal], [browser], [vault-encrypted]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (56 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (57 tracked files)
 ├── README.md                      # This guide
 ├── ui/                            # Optional self-hosted React + Vite + TypeScript dashboard
 ├── deploy/                        # Hardened non-root Dockerfile, Compose, and Helm chart
 ├── migrations/                    # Alembic migration scaffold for [db] extra
 ├── suicune_cli/
 │   ├── __init__.py & __main__.py  # Package metadata & `python -m suicune_cli`
-│   ├── cli.py                     # All 16 subcommands
+│   ├── cli.py                     # All 18 subcommands
+│   ├── doctor.py                  # Offline environment checker & explicit isolated-venv setup planner
 │   ├── config.py                  # Strict JSON + alias-free safe YAML + overlay loader
 │   ├── policy.py                  # Pre-DNS, IP-pinned TLS, 429/503 Retry-After backoff, SSRF/CRLF guards
 │   ├── integrity.py               # MANIFEST.sha256 generator & verifier
@@ -421,7 +426,7 @@ LLM-Suicune-CLI/
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 13 categorized suites (127 built-in probes incl. multilingual, malware-refusal, BOLA/BFLA, MCP metadata)
-└── tests/                         # 69 offline unit & end-to-end tests
+└── tests/                         # 76 offline unit & end-to-end tests
 ```
 
 </details>
