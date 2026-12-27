@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (15 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (16 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ from suicune_cli.report import atomic_write_text, sanitize_display_text
 from suicune_cli.risk_engine import compute_risk_summary
 from suicune_cli.store import default_history_dir, load_snapshots, purge_snapshots, save_run_snapshot
 from suicune_cli.targets import send_conversation
+from suicune_cli.ui_server import serve_ui
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 _SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -285,6 +286,15 @@ def build_parser() -> argparse.ArgumentParser:
     dbp.add_argument("--all", action="store_true")
     dbp.add_argument("--limit", type=int, default=100)
     dbp.add_argument("--out", type=Path, default=None)
+
+    # serve-ui
+    ui_p = sub.add_parser("serve-ui", help="Serve optional local React/Vite UI & read-only JSON APIs (loopback only).")
+    ui_p.add_argument("--host", default="127.0.0.1")
+    ui_p.add_argument("--port", type=int, default=8090)
+    ui_p.add_argument("--data-dir", type=Path, default=Path("suicune_out"))
+    ui_p.add_argument("--ui-dist", type=Path, default=BASE_DIR / "ui" / "dist")
+    ui_p.add_argument("--history-dir", type=Path, default=None)
+    ui_p.add_argument("--teams-config", type=Path, default=None, help="Optional teams.json with SHA-256 hashed API keys")
 
     # verify
     vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
@@ -772,6 +782,19 @@ def main(argv: list[str] | None = None) -> int:
             removed = purge_db_runs(args.db_url, purge_all=args.all, run_id=args.run_id)
             print(f"Purged {removed} run(s) from campaign DB")
             return 0
+
+        if cmd == "serve-ui":
+            try:
+                return serve_ui(
+                    host=args.host,
+                    port=args.port,
+                    data_dir=args.data_dir,
+                    ui_dist=args.ui_dist,
+                    history_dir=args.history_dir,
+                    teams_path=args.teams_config,
+                )
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
 
         if cmd == "history":
             hdir = args.history_dir or default_history_dir()

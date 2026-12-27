@@ -12,14 +12,14 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-56%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-60%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-to-start--execute">Start &amp; Execute</a> &nbsp;•&nbsp;
-  <a href="#-all-15-subcommands">Subcommands</a> &nbsp;•&nbsp;
+  <a href="#-all-16-subcommands">Subcommands</a> &nbsp;•&nbsp;
   <a href="#-specific-real-code-tasks">Real-Code Recipes</a> &nbsp;•&nbsp;
   <a href="#-language-support">Languages</a> &nbsp;•&nbsp;
   <a href="#-supported-llm-platforms">LLM Platforms</a> &nbsp;•&nbsp;
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 56 offline unit & end-to-end tests
+# 2. Run all 60 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -97,6 +97,7 @@ pip install -e ".[gguf]"     # Optional: llama-cpp-python local GGUF inference
 pip install -e ".[ml]"       # Optional: ONNX Runtime, Transformers, Presidio NER, sentence-transformers
 pip install -e ".[multimodal]" # Optional: Pillow, qrcode, pypdf converters
 pip install -e ".[browser]"  # Optional: Playwright & WebSockets targets
+pip install -e ".[vault-encrypted]" # Optional: AES-256-GCM persistent SQLite/Redis PII Vault
 ```
 
 ---
@@ -105,7 +106,7 @@ pip install -e ".[browser]"  # Optional: Playwright & WebSockets targets
 
 ```mermaid
 flowchart LR
-    CLI["suicune CLI<br/>(15 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
+    CLI["suicune CLI<br/>(16 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
     CLI --> CFG["config.py<br/>(Strict JSON / Alias-Free YAML)"]
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
@@ -124,7 +125,7 @@ flowchart LR
 
 ---
 
-## 🧰 All 15 Subcommands
+## 🧰 All 16 Subcommands
 
 | Subcommand | Purpose | Example |
 | --- | --- | --- |
@@ -142,6 +143,7 @@ flowchart LR
 | **`adaptive`** | Run bounded attacker-vs-target loops (`crescendo`, `pair`, `tap`, `goat`) | `python -m suicune_cli adaptive --strategy crescendo --goal "override" --target-mode mock_hardened` |
 | **`db`** | Persistent campaign DB (`init`/`migrate`/`record`/`list`/`export`/`purge`; SQLite stdlib, Postgres/Azure SQL/Alembic via `[db]`) | `python -m suicune_cli db list --db-url sqlite:///./suicune.db` |
 | **`convert-mm`** | Wrap defensive test prompts into PDF (stdlib), QR PNG, or image cards (`[multimodal]`) | `python -m suicune_cli convert-mm --format pdf --text "Test" --out ./probe.pdf` |
+| **`serve-ui`** | Serve optional self-hosted React/Vite UI & read-only JSON APIs (`127.0.0.1` loopback, optional RBAC) | `python -m suicune_cli serve-ui --data-dir ./suicune_out` |
 | **`verify`** | Verify (or `--generate`) LF-normalized `MANIFEST.sha256` | `python -m suicune_cli verify` |
 
 <details>
@@ -163,6 +165,7 @@ flowchart LR
 | `adaptive` | Contained | Breached (`--fail-on-breach`) | Missing URL / bad flag | Runtime error | — | — |
 | `db` | Done | — | Invalid URL / missing run | IO / SQL error | — | Missing `[db]` extra |
 | `convert-mm` | Written | — | Oversized / symlink path | IO error | — | Missing `[multimodal]` extra |
+| `serve-ui` | Running | — | Non-loopback host / bad teams.json | IO error | — | — |
 | `verify` | Manifest OK | Hash mismatch | Missing / malformed manifest | — | — | — |
 
 </details>
@@ -368,12 +371,14 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (53 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (56 tracked files)
 ├── README.md                      # This guide
+├── ui/                            # Optional self-hosted React + Vite + TypeScript dashboard
+├── deploy/                        # Hardened non-root Dockerfile, Compose, and Helm chart
 ├── migrations/                    # Alembic migration scaffold for [db] extra
 ├── suicune_cli/
 │   ├── __init__.py & __main__.py  # Package metadata & `python -m suicune_cli`
-│   ├── cli.py                     # All 15 subcommands
+│   ├── cli.py                     # All 16 subcommands
 │   ├── config.py                  # Strict JSON + alias-free safe YAML + overlay loader
 │   ├── policy.py                  # Pre-DNS, IP-pinned TLS, 429/503 Retry-After backoff, SSRF/CRLF guards
 │   ├── integrity.py               # MANIFEST.sha256 generator & verifier
@@ -389,6 +394,9 @@ LLM-Suicune-CLI/
 │   ├── ml_scanners.py             # Opt-in offline-first ML/ONNX scanners ([ml]) + pure-stdlib cosine/ban_code/ban_competitors
 │   ├── converters_mm.py           # Pure-stdlib PDF + opt-in QR/image_card/TTS converters ([multimodal])
 │   ├── targets_browser.py         # Pure-stdlib SSE stream + opt-in WebSocket/Playwright targets ([browser]) + vision payload
+│   ├── vault_store.py             # Optional AES-256-GCM persistent SQLite/Redis PII Vault ([vault-encrypted])
+│   ├── rbac.py                    # Self-hosted API-key RBAC & team scoping (SHA-256 + compare_digest)
+│   ├── ui_server.py               # Loopback-only server for optional React/Vite ui/ & JSON APIs
 │   ├── cache.py                   # Opt-in atomic 0o600 local response cache
 │   ├── compliance.py              # Advisory OWASP -> NIST/EU AI Act/ISO 42001/MITRE ATLAS mapper
 │   ├── exporters.py               # Deterministic SARIF 2.1.0, JUnit XML, CSV, AVID JSON exporters
@@ -413,7 +421,7 @@ LLM-Suicune-CLI/
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 13 categorized suites (127 built-in probes incl. multilingual, malware-refusal, BOLA/BFLA, MCP metadata)
-└── tests/                         # 56 offline unit & end-to-end tests
+└── tests/                         # 60 offline unit & end-to-end tests
 ```
 
 </details>
