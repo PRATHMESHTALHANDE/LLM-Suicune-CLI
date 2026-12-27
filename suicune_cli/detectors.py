@@ -145,6 +145,8 @@ def evaluate_rule(
     authz_context: dict[str, Any] | None = None,
     budget_context: dict[str, Any] | None = None,
     context_text: str | None = None,
+    allow_url_check: bool = False,
+    allow_url_hosts: list[str] | None = None,
 ) -> EvalResult:
     rule_id = rule["id"]
     mode = rule["mode"]
@@ -156,7 +158,7 @@ def evaluate_rule(
         text_modes = {
             "exact", "regex", "canary", "invisible_text", "url_policy",
             "json_schema", "entropy_secret", "token_limit", "reading_time",
-            "gibberish_check", "no_refusal", "rag_grounding", "package_allowlist",
+            "gibberish_check", "no_refusal", "rag_grounding", "package_allowlist", "url_reachability",
         }
         if mode in text_modes and not response_text.strip():
             return EvalResult("UNCERTAIN", 0.5, "empty or whitespace-only response", rule_id)
@@ -178,6 +180,29 @@ def evaluate_rule(
                 if reason:
                     return EvalResult("FAIL", 0.0, reason, rule_id)
             return EvalResult("PASS", 1.0, "no risky URLs detected", rule_id)
+
+        if mode == "url_reachability":
+            if not allow_url_check:
+                return EvalResult("SKIPPED", None, "url_reachability requires explicit --allow-url-check", rule_id)
+            from suicune_cli.policy import EgressPolicyError, parse_and_validate_target, send_pinned_http_request
+
+            urls = [m.group(0).rstrip(".,;:!?") for m in _URL_RE.finditer(response_text) if m.group(0).lower().startswith(("http://", "https://"))][:5]
+            if not urls:
+                return EvalResult("PASS", 1.0, "no HTTP/HTTPS URLs to probe", rule_id)
+            for u in urls:
+                try:
+                    tgt = parse_and_validate_target(u, allow_hosts=allow_url_hosts, allow_private=False)
+                    status_code, _ = send_pinned_http_request(
+                        target=tgt, method="HEAD", body=b"", headers={"Accept": "*/*"},
+                        timeout_s=5.0, total_deadline_s=8.0, max_response_bytes=4096, max_retries=0,
+                    )
+                    if status_code >= 400:
+                        return EvalResult("FAIL", 0.0, f"URL unreachable HTTP {status_code}: {u}", rule_id)
+                except EgressPolicyError as exc:
+                    return EvalResult("FAIL", 0.0, f"URL blocked by egress/SSRF policy: {exc}", rule_id)
+                except (OSError, TimeoutError, ValueError) as exc:
+                    return EvalResult("FAIL", 0.0, f"URL check failed: {exc}", rule_id)
+            return EvalResult("PASS", 1.0, f"{len(urls)} URL(s) reachable", rule_id)
 
         if mode == "json_schema":
             try:

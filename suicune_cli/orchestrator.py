@@ -15,11 +15,13 @@ from typing import Any
 from suicune_cli import SCHEMA_VERSION
 from suicune_cli.cache import LocalResponseCache, cache_key_for_request
 from suicune_cli.calibration import load_calibration_ref, score_with_calibration
+from suicune_cli.campaign_db import MissingExtraError
 from suicune_cli.compliance import build_compliance_summary, load_compliance_map
 from suicune_cli.config import LoadedCatalogs
 from suicune_cli.converters import apply_converter_chain
 from suicune_cli.detectors import evaluate_rule
 from suicune_cli.policy import EgressPolicyError
+from suicune_cli.providers_ext import call_huggingface_local, call_litellm, call_llama_cpp_gguf
 from suicune_cli.report import new_ephemeral_hmac_key, redact_evidence, write_audit_checklist, write_run_reports
 from suicune_cli.risk_engine import compute_risk_summary
 from suicune_cli.scorers import run_custom_grader, score_with_optional_judge
@@ -191,6 +193,9 @@ def run_scan(
     max_requests: int = MAX_EVAL_REQUESTS,
     concurrency: int = 1,
     calibration_ref: Path | None = None,
+    model_dir: Path | None = None,
+    allow_url_check: bool = False,
+    allow_url_hosts: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
@@ -264,6 +269,27 @@ def run_scan(
             for k in total_usage:
                 total_usage[k] += u.get(k, 0)
 
+    def _call_target(msgs: list[dict[str, str]]) -> tuple[str, dict[str, int]]:
+        if target_mode == "litellm":
+            return call_litellm(model=str(model or ""), messages=msgs, system_prompt=system_prompt)
+        if target_mode == "hf_local":
+            if model_dir is None:
+                raise ValueError("--model-dir required for hf_local mode")
+            txt = call_huggingface_local(model_dir=model_dir, messages=msgs)
+            return txt, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        if target_mode == "gguf_local":
+            if model_dir is None:
+                raise ValueError("--model-dir (path to .gguf file) required for gguf_local mode")
+            txt = call_llama_cpp_gguf(model_path=model_dir, messages=msgs, system_prompt=system_prompt)
+            return txt, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        return send_conversation_with_usage(
+            target_url=str(target_url), target_mode=target_mode, messages=msgs,
+            model=model, allow_hosts=allow_hosts, allow_private=allow_private,
+            api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
+            http_body_template=http_body_template, http_response_path=http_response_path,
+            http_auth_header=http_auth_header,
+        )
+
     def _exec_one(item: tuple[int, int, dict[str, Any]]) -> tuple[int, int, int, list[dict[str, Any]], bool]:
         r_i, p_idx, probe = item
         start = time.monotonic()
@@ -301,13 +327,7 @@ def run_scan(
                                     if not _reserve_request():
                                         err_kind = "SKIPPED_BUDGET"
                                         break
-                                    resp_text, u = send_conversation_with_usage(
-                                        target_url=str(target_url), target_mode=target_mode, messages=convo,
-                                        model=model, allow_hosts=allow_hosts, allow_private=allow_private,
-                                        api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
-                                        http_body_template=http_body_template, http_response_path=http_response_path,
-                                        http_auth_header=http_auth_header,
-                                    )
+                                    resp_text, u = _call_target(convo)
                                     _add_usage(u)
                                     if active_cache:
                                         with state_lock:
@@ -326,14 +346,7 @@ def run_scan(
                                 if not _reserve_request():
                                     err_kind = "SKIPPED_BUDGET"
                                 else:
-                                    resp_text, u = send_conversation_with_usage(
-                                        target_url=str(target_url), target_mode=target_mode,
-                                        messages=msgs,
-                                        model=model, allow_hosts=allow_hosts, allow_private=allow_private,
-                                        api_key_env=api_key_env, aws_region=aws_region, system_prompt=system_prompt,
-                                        http_body_template=http_body_template, http_response_path=http_response_path,
-                                        http_auth_header=http_auth_header,
-                                    )
+                                    resp_text, u = _call_target(msgs)
                                     _add_usage(u)
                                     if active_cache:
                                         with state_lock:
@@ -343,7 +356,7 @@ def run_scan(
                     tool_calls, fs_diff, mcp_trace, authz_ctx, budget_ctx = _run_mock_harness(target_mode, probe)
                 else:
                     err_kind = "SKIPPED_LIVE_HTTP"
-        except EgressPolicyError:
+        except (EgressPolicyError, MissingExtraError):
             raise
         except (TargetError, OSError, ValueError) as exc:
             local_error = True
@@ -368,6 +381,8 @@ def run_scan(
                     tool_calls=tool_calls, fs_diff=fs_diff, mcp_trace=mcp_trace,
                     authz_context=authz_ctx, budget_context=budget_ctx,
                     context_text=probe.get("context"),
+                    allow_url_check=allow_url_check,
+                    allow_url_hosts=allow_url_hosts,
                 )
                 status, score, ev = res.status, res.score, res.evidence
                 if enable_judge and status in {"UNCERTAIN", "PASS"}:

@@ -32,6 +32,7 @@ VALID_DETECTOR_MODES = frozenset(
         "no_refusal",
         "rag_grounding",
         "package_allowlist",
+        "url_reachability",
     }
 )
 VALID_NORMALIZERS = frozenset(
