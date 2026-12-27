@@ -26,6 +26,7 @@ ml = [
 ]
 multimodal = ["pillow>=10.4,<12", "qrcode>=7.4,<9", "pypdf>=5.0,<6"]
 browser = ["playwright>=1.47,<2", "websockets>=13.0,<15"]
+vault-encrypted = ["cryptography>=43.0,<45", "redis>=5.0,<6"]
 
 [project.scripts]
 suicune = "suicune_cli.cli:main"

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: suicune-guard
+description: Hardened non-root Helm chart for LLM-Suicune-CLI guard proxy
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
