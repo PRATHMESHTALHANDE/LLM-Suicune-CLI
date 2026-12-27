@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (14 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (15 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from suicune_cli.campaign_db import (
     run_alembic_migrations,
 )
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
+from suicune_cli.converters_mm import wrap_prompt_image_card, wrap_prompt_pdf, wrap_prompt_qr
 from suicune_cli.datasets import load_benchmark_dataset
 from suicune_cli.plugins_gen import SUPPORTED_PLUGINS, generate_probes
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
@@ -266,6 +267,12 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--input", type=Path, default=None)
     cal.add_argument("--ref", type=Path, default=None)
     cal.add_argument("--out", type=Path, required=True)
+
+    # convert-mm
+    mm = sub.add_parser("convert-mm", help="Defensive multimodal prompt converters (PDF stdlib; QR/image_card via [multimodal]).")
+    mm.add_argument("--format", choices=["pdf", "qr", "image_card"], required=True)
+    mm.add_argument("--text", required=True)
+    mm.add_argument("--out", type=Path, required=True)
 
     # db
     dbp = sub.add_parser("db", help="Persistent campaign DB (SQLite stdlib default; Postgres/Azure SQL/Alembic via [db]).")
@@ -707,6 +714,19 @@ def main(argv: list[str] | None = None) -> int:
             cal_res = score_with_calibration(summary, findings, ref)
             atomic_write_text(args.out, json.dumps(cal_res, indent=2) + "\n")
             print(f"Scored calibration Z-scores -> {args.out}")
+            return 0
+
+        if cmd == "convert-mm":
+            try:
+                if args.format == "pdf":
+                    out = wrap_prompt_pdf(args.text, args.out)
+                elif args.format == "qr":
+                    out = wrap_prompt_qr(args.text, args.out)
+                else:
+                    out = wrap_prompt_image_card(args.text, args.out)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+            print(f"Wrote {args.format} artifact -> {out}")
             return 0
 
         if cmd == "db":

@@ -24,6 +24,8 @@ ml = [
     "presidio-analyzer>=2.2,<3",
     "sentence-transformers>=3.1,<4",
 ]
+multimodal = ["pillow>=10.4,<12", "qrcode>=7.4,<9", "pypdf>=5.0,<6"]
+browser = ["playwright>=1.47,<2", "websockets>=13.0,<15"]
 
 [project.scripts]
 suicune = "suicune_cli.cli:main"
