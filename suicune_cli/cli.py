@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (16 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (18 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,13 @@ from suicune_cli.pkg_snapshots import load_package_snapshot
 from suicune_cli.plugins_gen import SUPPORTED_PLUGINS, generate_probes
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
 from suicune_cli.dashboard import render_diff_html, write_dashboard
+from suicune_cli.doctor import (
+    build_setup_plan,
+    execute_setup_plan,
+    format_doctor_text,
+    format_setup_plan_text,
+    run_doctor,
+)
 from suicune_cli.exporters import export_report
 from suicune_cli.guard import MAX_GUARD_BYTES, scan_text, serve_loopback_guard
 from suicune_cli.importers import ImportFormatError, import_external_report
@@ -310,6 +317,21 @@ def build_parser() -> argparse.ArgumentParser:
     ui_p.add_argument("--history-dir", type=Path, default=None)
     ui_p.add_argument("--teams-config", type=Path, default=None, help="Optional teams.json with SHA-256 hashed API keys")
 
+    # doctor
+    doc_p = sub.add_parser("doctor", help="Offline read-only check of core, optional extras, UI build, and external tools.")
+    doc_p.add_argument("--format", choices=["text", "json"], default="text")
+    doc_p.add_argument("--model-dir", type=Path, default=None, help="Optional local model directory or .gguf file to inspect")
+
+    # setup
+    set_p = sub.add_parser("setup", help="Print or explicitly install optional extras into an isolated venv.")
+    set_p.add_argument("profile", help="Extra name (e.g. ml, browser, db), comma-list (ml,browser), or all")
+    set_p.add_argument("--venv", type=Path, default=Path(".venv-suicune"), help="Target virtual environment directory")
+    set_p.add_argument("--install", action="store_true", help="Actually execute pip install (default is dry-run print-only)")
+    set_p.add_argument("--yes", action="store_true", help="Skip interactive confirmation prompt when --install is set")
+    set_p.add_argument("--install-browsers", action="store_true", help="Also install Playwright Chromium when 'browser' is selected")
+    set_p.add_argument("--allow-system-python", action="store_true", help="Install into current Python instead of an isolated venv")
+    set_p.add_argument("--format", choices=["text", "json"], default="text")
+
     # verify
     vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
     vf.add_argument("--generate", action="store_true")
@@ -328,6 +350,34 @@ def main(argv: list[str] | None = None) -> int:
     cmd = args.command
 
     try:
+        if cmd == "doctor":
+            rep = run_doctor(BASE_DIR, model_dir=args.model_dir)
+            if args.format == "json":
+                print(json.dumps(rep, indent=2))
+            else:
+                print(format_doctor_text(rep))
+            model_ok = rep.get("model_dir", {}).get("valid", True)
+            return 0 if (rep["core"]["manifest_ok"] and rep["python"]["supported"] and model_ok) else 1
+
+        if cmd == "setup":
+            try:
+                plan = build_setup_plan(
+                    args.profile,
+                    base_dir=BASE_DIR,
+                    venv_dir=args.venv,
+                    install_browsers=args.install_browsers,
+                    allow_system_python=args.allow_system_python,
+                )
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+            if args.format == "json":
+                print(json.dumps(plan, indent=2))
+            else:
+                print(format_setup_plan_text(plan, will_install=args.install))
+            if not args.install:
+                return 0
+            return execute_setup_plan(plan, yes=args.yes, json_mode=(args.format == "json"))
+
         if cmd == "verify":
             if args.generate:
                 out = generate_manifest(BASE_DIR)
