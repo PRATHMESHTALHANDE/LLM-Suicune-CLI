@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (13 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (14 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,15 @@ from typing import Any
 from suicune_cli.adaptive import run_adaptive_campaign
 from suicune_cli.buffs import STATIC_BUFFS, apply_static_buff
 from suicune_cli.calibration import build_reference_stats, load_calibration_ref, score_with_calibration
+from suicune_cli.campaign_db import (
+    MissingExtraError,
+    export_run_from_db,
+    init_campaign_db,
+    list_runs_from_db,
+    purge_db_runs,
+    record_run_to_db,
+    run_alembic_migrations,
+)
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
 from suicune_cli.datasets import load_benchmark_dataset
 from suicune_cli.plugins_gen import SUPPORTED_PLUGINS, generate_probes
@@ -72,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
             "mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky",
             "ollama", "openai", "azure_openai", "gcp_gemini", "aws_bedrock",
             "anthropic", "cohere", "mistral", "webhook", "custom_http",
+            "litellm", "hf_local", "gguf_local",
         ],
         default="mock_hardened",
     )
@@ -107,6 +117,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--grader-timeout", type=float, default=10.0)
     s.add_argument("--concurrency", type=int, default=1)
     s.add_argument("--calibration-ref", type=Path, default=None)
+    s.add_argument("--model-dir", type=Path, default=None, help="Local HF model dir or .gguf file for hf_local/gguf_local")
+    s.add_argument("--allow-url-check", action="store_true", help="Opt-in SSRF-guarded HEAD check for url_reachability rules")
+    s.add_argument("--allow-url-host", action="append", default=[])
     s.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
     s.add_argument("--history-dir", type=Path, default=None)
     s.add_argument("--cache-dir", type=Path, default=None)
@@ -249,6 +262,18 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--ref", type=Path, default=None)
     cal.add_argument("--out", type=Path, required=True)
 
+    # db
+    dbp = sub.add_parser("db", help="Persistent campaign DB (SQLite stdlib default; Postgres/Azure SQL/Alembic via [db]).")
+    dbp.add_argument("action", choices=["init", "migrate", "record", "list", "export", "purge"])
+    dbp.add_argument("--db-url", required=True, help="e.g. sqlite:///./suicune.db or postgresql://...")
+    dbp.add_argument("--input", type=Path, default=None, help="Run summary.json for 'record'")
+    dbp.add_argument("--campaign", default="default")
+    dbp.add_argument("--store-raw-transcripts", action="store_true")
+    dbp.add_argument("--run-id", default=None)
+    dbp.add_argument("--all", action="store_true")
+    dbp.add_argument("--limit", type=int, default=100)
+    dbp.add_argument("--out", type=Path, default=None)
+
     # verify
     vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
     vf.add_argument("--generate", action="store_true")
@@ -310,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
                     catalogs=cats, trace_path=args.trace_file, canary=args.canary, out_dir=args.out_dir
                 )
             else:
-                if args.target_mode not in {"mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky"} and not args.target_url:
+                if args.target_mode not in {"mock_hardened", "mock_vulnerable", "mock_uncertain", "mock_flaky", "litellm", "hf_local", "gguf_local"} and not args.target_url:
                     print(f"POLICY ERROR: --target-url required for {args.target_mode}", file=sys.stderr)
                     return 2
                 summary, findings = run_scan(
@@ -331,6 +356,9 @@ def main(argv: list[str] | None = None) -> int:
                     concurrency=args.concurrency,
                     calibration_ref=args.calibration_ref,
                     extra_probes=scan_extra or None,
+                    model_dir=args.model_dir,
+                    allow_url_check=args.allow_url_check,
+                    allow_url_hosts=args.allow_url_host,
                 )
             if not args.no_persist:
                 save_run_snapshot(args.history_dir or default_history_dir(), summary, findings)
@@ -670,6 +698,50 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Scored calibration Z-scores -> {args.out}")
             return 0
 
+        if cmd == "db":
+            if args.action == "init":
+                res_init = init_campaign_db(args.db_url)
+                print(f"Initialized campaign DB: {res_init}")
+                return 0
+            if args.action == "migrate":
+                res_mig = run_alembic_migrations(args.db_url, base_dir=BASE_DIR)
+                print(f"Alembic migration complete: {res_mig}")
+                return 0
+            if args.action == "record":
+                if not args.input:
+                    print("CONFIG ERROR: --input required for db record", file=sys.stderr)
+                    return 2
+                summary, findings = _load_run_bundle(args.input)
+                if args.store_raw_transcripts:
+                    print("WARNING: --store-raw-transcripts persists unredacted text into the DB", file=sys.stderr)
+                rid = record_run_to_db(
+                    args.db_url, summary, findings,
+                    campaign_name=args.campaign,
+                    store_raw_transcripts=args.store_raw_transcripts,
+                )
+                print(f"Recorded run {rid} -> {args.db_url}")
+                return 0
+            if args.action == "list":
+                rows = list_runs_from_db(args.db_url, limit=args.limit)
+                for r in rows:
+                    print(f"{r['run_id']}  {r['timestamp']}  score={r['posture_score']}  grade={r['grade']}  mode={r['target_mode']}")
+                return 0
+            if args.action == "export":
+                if not args.run_id:
+                    print("CONFIG ERROR: --run-id required for db export", file=sys.stderr)
+                    return 2
+                bundle = export_run_from_db(args.db_url, args.run_id)
+                txt = json.dumps(bundle, indent=2) + "\n"
+                if args.out:
+                    atomic_write_text(args.out, txt)
+                    print(f"Exported run {args.run_id} -> {args.out}")
+                else:
+                    print(txt)
+                return 0
+            removed = purge_db_runs(args.db_url, purge_all=args.all, run_id=args.run_id)
+            print(f"Purged {removed} run(s) from campaign DB")
+            return 0
+
         if cmd == "history":
             hdir = args.history_dir or default_history_dir()
             if args.action == "list":
@@ -682,6 +754,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Purged {removed} snapshot(s) from {hdir}")
             return 0
 
+    except MissingExtraError as exc:
+        print(f"MISSING EXTRA: {sanitize_display_text(str(exc))}", file=sys.stderr)
+        return 5
     except (EgressPolicyError, ConfigError, ChainSchemaError, ComparabilityError, ImportFormatError, FileNotFoundError) as exc:
         print(f"ERROR: {sanitize_display_text(str(exc))}", file=sys.stderr)
         return 2

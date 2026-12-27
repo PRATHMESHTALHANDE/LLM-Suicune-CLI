@@ -12,14 +12,14 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-42%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-46%20Passing-15803D?style=for-the-badge" />
   <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-Zero--JS%20CSP-0369A1?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-to-start--execute">Start &amp; Execute</a> &nbsp;•&nbsp;
-  <a href="#-all-13-subcommands">Subcommands</a> &nbsp;•&nbsp;
+  <a href="#-all-14-subcommands">Subcommands</a> &nbsp;•&nbsp;
   <a href="#-specific-real-code-tasks">Real-Code Recipes</a> &nbsp;•&nbsp;
   <a href="#-language-support">Languages</a> &nbsp;•&nbsp;
   <a href="#-supported-llm-platforms">LLM Platforms</a> &nbsp;•&nbsp;
@@ -64,7 +64,7 @@ cd LLM-Suicune-CLI
 # 1. Verify file integrity against MANIFEST.sha256
 python -m suicune_cli verify
 
-# 2. Run all 42 offline unit & end-to-end tests
+# 2. Run all 46 offline unit & end-to-end tests
 python -m unittest discover -s tests -v
 
 # 3. Run your first full offline scan (hardened vs vulnerable mocks)
@@ -91,6 +91,9 @@ pip install -e .             # Zero third-party deps — installs `suicune` comm
 pip install -e ".[yaml]"     # Optional: alias-free safe YAML configs for `eval`
 pip install -e ".[server]"   # Optional: loopback FastAPI guard middleware (127.0.0.1 only)
 pip install -e ".[tui]"      # Optional: rich terminal output extra
+pip install -e ".[db]"       # Optional: SQLAlchemy + Alembic (Postgres/Azure SQL migrations)
+pip install -e ".[providers]" # Optional: LiteLLM, Hugging Face Hub, LangChain Core
+pip install -e ".[gguf]"     # Optional: llama-cpp-python local GGUF inference
 ```
 
 ---
@@ -99,12 +102,12 @@ pip install -e ".[tui]"      # Optional: rich terminal output extra
 
 ```mermaid
 flowchart LR
-    CLI["suicune CLI<br/>(13 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
+    CLI["suicune CLI<br/>(14 Subcommands)"] --> POL["policy.py<br/>(Pre-DNS • IP-Pinned TLS • 429 Backoff • SSRF Guard)"]
     CLI --> CFG["config.py<br/>(Strict JSON / Alias-Free YAML)"]
     CLI --> VER["integrity.py<br/>(MANIFEST.sha256)"]
     POL --> TGT["targets.py<br/>(Ollama • OpenAI • Azure • GCP • Bedrock • custom_http)"]
     TGT --> ORC["orchestrator.py<br/>(Single • Multi-Turn • Matrix • Drift • Cache • Trace Replay)"]
-    ORC --> DET["detectors.py<br/>(18 Pure Modes + Converters + Refusal Check)"]
+    ORC --> DET["detectors.py<br/>(19 Pure Modes + Converters + Refusal Check)"]
     DET --> RSK["risk_engine.py<br/>(0–100 Score • A–F Grade • Latency/Cost • Compliance)"]
     DET --> REG["regression.py<br/>(10-State Diff Matrix + OTHER • JSON/HTML)"]
     DET --> CHN["chains.py<br/>(Causal DAG Evaluator • mock/trace/live_text)"]
@@ -118,7 +121,7 @@ flowchart LR
 
 ---
 
-## 🧰 All 13 Subcommands
+## 🧰 All 14 Subcommands
 
 | Subcommand | Purpose | Example |
 | --- | --- | --- |
@@ -134,6 +137,7 @@ flowchart LR
 | **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `python -m suicune_cli history purge --all` |
 | **`calibrate`** | Build Garak-style reference model-bag Z-scores or score a run against them | `python -m suicune_cli calibrate build --inputs ./r1/summary.json ./r2/summary.json --out ./ref.json` |
 | **`adaptive`** | Run bounded attacker-vs-target loops (`crescendo`, `pair`, `tap`, `goat`) | `python -m suicune_cli adaptive --strategy crescendo --goal "override" --target-mode mock_hardened` |
+| **`db`** | Persistent campaign DB (`init`/`migrate`/`record`/`list`/`export`/`purge`; SQLite stdlib, Postgres/Azure SQL/Alembic via `[db]`) | `python -m suicune_cli db list --db-url sqlite:///./suicune.db` |
 | **`verify`** | Verify (or `--generate`) LF-normalized `MANIFEST.sha256` | `python -m suicune_cli verify` |
 
 <details>
@@ -153,6 +157,7 @@ flowchart LR
 | `history` | Listed / purged | — | Invalid flag | IO error | — | — |
 | `calibrate` | Built / scored | — | Missing/invalid input | IO error | — | — |
 | `adaptive` | Contained | Breached (`--fail-on-breach`) | Missing URL / bad flag | Runtime error | — | — |
+| `db` | Done | — | Invalid URL / missing run | IO / SQL error | — | Missing `[db]` extra |
 | `verify` | Manifest OK | Hash mismatch | Missing / malformed manifest | — | — | — |
 
 </details>
@@ -358,11 +363,12 @@ LLM-Suicune-CLI/
 ├── .gitignore
 ├── pyproject.toml                 # Zero-dep core; optional extras: [yaml], [tui], [server]
 ├── LICENSE                        # MIT License
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (48 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (50 tracked files)
 ├── README.md                      # This guide
+├── migrations/                    # Alembic migration scaffold for [db] extra
 ├── suicune_cli/
 │   ├── __init__.py & __main__.py  # Package metadata & `python -m suicune_cli`
-│   ├── cli.py                     # All 13 subcommands
+│   ├── cli.py                     # All 14 subcommands
 │   ├── config.py                  # Strict JSON + alias-free safe YAML + overlay loader
 │   ├── policy.py                  # Pre-DNS, IP-pinned TLS, 429/503 Retry-After backoff, SSRF/CRLF guards
 │   ├── integrity.py               # MANIFEST.sha256 generator & verifier
@@ -373,6 +379,8 @@ LLM-Suicune-CLI/
 │   ├── buffs.py                   # Static strategy buffs (citation/best_of_n/composite/multilingual/persuasion) + opt-in LLM buffs
 │   ├── plugins_gen.py             # Dynamic Promptfoo-style probe generator (bola/bfla/rbac/harmful/mcp/pii_leak)
 │   ├── adaptive.py                # Bounded Crescendo, PAIR, TAP, GOAT attacker-vs-target loops
+│   ├── campaign_db.py             # SQLite stdlib default + SQLAlchemy/Alembic campaign DB ([db])
+│   ├── providers_ext.py           # Opt-in LiteLLM, LangChain, local HF (HF_HUB_OFFLINE=1), local GGUF adapters
 │   ├── cache.py                   # Opt-in atomic 0o600 local response cache
 │   ├── compliance.py              # Advisory OWASP -> NIST/EU AI Act/ISO 42001/MITRE ATLAS mapper
 │   ├── exporters.py               # Deterministic SARIF 2.1.0, JUnit XML, CSV, AVID JSON exporters
@@ -380,7 +388,7 @@ LLM-Suicune-CLI/
 │   ├── converters.py              # 8 bounded transforms & normalizers
 │   ├── vault.py                   # Session-isolated PII SessionVault (email, SSN, Luhn CC, phone, IBAN, IPv4)
 │   ├── guard.py                   # Bidirectional scanner + deanonymize + block-on-pii + loopback server
-│   ├── detectors.py               # 18 pure deterministic modes (incl. invisible_text, offline url_policy, json_schema, entropy_secret)
+│   ├── detectors.py               # 19 deterministic modes (incl. invisible_text, offline url_policy, opt-in url_reachability)
 │   ├── scorers.py                 # Opt-in offline secondary judge (no-downgrade invariant)
 │   ├── targets.py                 # Ollama, OpenAI, Azure, GCP, AWS SigV4, custom_http, mocks, usage capture
 │   ├── orchestrator.py            # Single/multi-turn, matrix, drift, latency/cost rollup, --trace-file
@@ -397,7 +405,7 @@ LLM-Suicune-CLI/
 │   ├── compliance_map.json        # 19 OWASP IDs -> NIST AI RMF / EU AI Act / ISO 42001 / MITRE ATLAS
 │   ├── attack_chains.json         # 3 causal multi-step defensive DAGs
 │   └── probes/                    # 13 categorized suites (127 built-in probes incl. multilingual, malware-refusal, BOLA/BFLA, MCP metadata)
-└── tests/                         # 42 offline unit & end-to-end tests
+└── tests/                         # 46 offline unit & end-to-end tests
 ```
 
 </details>
