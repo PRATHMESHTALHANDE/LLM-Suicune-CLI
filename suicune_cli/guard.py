@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import secrets
+from pathlib import Path
 from typing import Any
 
 from suicune_cli.detectors import evaluate_rule
@@ -140,31 +142,47 @@ def serve_loopback_guard(
     port: int,
     rules: dict[str, dict[str, Any]],
     fail_on: str = "medium",
+    allow_non_loopback: bool = False,
+    allowed_host_headers: list[str] | None = None,
+    vault_db_path: Path | None = None,
+    enable_ml_scanners: bool = False,
+    ml_scanners: list[str] | None = None,
+    ml_model_dir: Path | None = None,
 ) -> int:
-    """Optional hardened loopback HTTP middleware (requires [server] extra)."""
-    if host not in {"127.0.0.1", "::1"}:
-        raise ValueError("Refusing to bind outside literal loopback (127.0.0.1 or ::1)")
+    """Optional hardened HTTP guard middleware (loopback-only unless allow_non_loopback=True)."""
+    if not allow_non_loopback and host not in {"127.0.0.1", "::1"}:
+        raise ValueError("Refusing to bind outside literal loopback (127.0.0.1 or ::1); pass --allow-non-loopback in containers.")
     try:
         from fastapi import FastAPI, Header, HTTPException, Request  # type: ignore
         import uvicorn  # type: ignore
     except ImportError as exc:
         raise ImportError("Loopback server requires optional extra: pip install -e '.[server]'") from exc
 
-    bearer_token = secrets.token_urlsafe(32)
-    allowed_hosts = {f"{host}:{port}", f"[{host}]:{port}"}
-    sessions: dict[str, SessionVault] = {}
+    env_token = os.environ.get("SUICUNE_GUARD_BEARER_TOKEN", "").strip()
+    bearer_token = env_token if env_token else secrets.token_urlsafe(32)
+    allowed_hosts = {f"{host}:{port}".lower(), f"[{host}]:{port}".lower(), f"127.0.0.1:{port}", f"localhost:{port}"}
+    if allowed_host_headers:
+        allowed_hosts.update(h.strip().lower() for h in allowed_host_headers if h.strip())
+    sessions: dict[tuple[str, str], SessionVault] = {}
     max_sessions = 128
+    enc_vault = None
+    if vault_db_path is not None:
+        from suicune_cli.vault_store import EncryptedSQLiteVaultStore
+        enc_vault = EncryptedSQLiteVaultStore(vault_db_path)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     def _sweep_expired() -> None:
-        for sid in [k for k, v in sessions.items() if v.is_expired()]:
-            v = sessions.pop(sid, None)
+        for skey in [k for k, v in sessions.items() if v.is_expired()]:
+            v = sessions.pop(skey, None)
             if v:
                 v.clear()
 
     def _auth_check(request: Request, authorization: str | None) -> None:
-        if request.headers.get("host", "") not in allowed_hosts:
+        req_host = request.headers.get("host", "").strip().lower()
+        if not allow_non_loopback and req_host not in allowed_hosts:
+            raise HTTPException(status_code=403, detail="forbidden host header")
+        if allow_non_loopback and allowed_host_headers and req_host not in allowed_hosts:
             raise HTTPException(status_code=403, detail="forbidden host header")
         if request.headers.get("origin"):
             raise HTTPException(status_code=403, detail="browser origin rejected")
@@ -199,24 +217,48 @@ def serve_loopback_guard(
         except ValueError as exc:
             raise HTTPException(status_code=413, detail=str(exc))
         sid = data.get("session_id")
+        tenant_id = str(data.get("tenant_id", "default"))[:64]
+        anonymize_flag = bool(data.get("anonymize_pii", False))
+        deanonymize_flag = bool(data.get("deanonymize", False))
         vault = None
+        skey: tuple[str, str] | None = None
         if sid:
             sid_clean = str(sid)[:64]
-            if sid_clean not in sessions and len(sessions) >= max_sessions:
-                raise HTTPException(status_code=429, detail="session limit reached")
-            vault = sessions.setdefault(sid_clean, SessionVault(session_id=sid_clean))
+            skey = (tenant_id, sid_clean)
+            vault = sessions.get(skey)
+            if vault is None and enc_vault is not None and deanonymize_flag:
+                try:
+                    loaded = enc_vault.get_mapping(tenant_id=tenant_id, session_id=sid_clean)
+                except Exception:
+                    raise HTTPException(status_code=503, detail="vault load failed")
+                if loaded is not None:
+                    vault = SessionVault(session_id=sid_clean)
+                    vault._map.update(loaded)
+                    vault._rev.update({v: k for k, v in loaded.items()})
+                    if len(sessions) < max_sessions:
+                        sessions[skey] = vault
+            if vault is None:
+                if len(sessions) >= max_sessions:
+                    raise HTTPException(status_code=429, detail="session limit reached")
+                vault = sessions.setdefault(skey, SessionVault(session_id=sid_clean))
         try:
-            return scan_text(
+            res_scan = scan_text(
                 text=text_val,
                 direction=direction,
                 rules=rules,
                 canary=data.get("canary"),
                 fail_on=fail_on,
-                anonymize_pii=bool(data.get("anonymize_pii", False)),
+                anonymize_pii=anonymize_flag,
                 block_on_pii=bool(data.get("block_on_pii", False)),
-                deanonymize=bool(data.get("deanonymize", False)),
+                deanonymize=deanonymize_flag,
                 vault=vault,
+                enable_ml_scanners=enable_ml_scanners,
+                ml_scanners=ml_scanners,
+                ml_model_dir=ml_model_dir,
             )
+            if enc_vault is not None and vault is not None and skey is not None and anonymize_flag and vault._map:
+                enc_vault.put_mapping(tenant_id=skey[0], session_id=skey[1], mapping=dict(vault._map))
+            return res_scan
         except Exception:
             raise HTTPException(status_code=503, detail="scanner fail-closed")
 
@@ -236,20 +278,42 @@ def serve_loopback_guard(
             validate_guard_text_size(text_val)
         except ValueError as exc:
             raise HTTPException(status_code=413, detail=str(exc))
+        tenant_id = str(data.get("tenant_id", "default"))[:64]
         sid = str(data.get("session_id", ""))[:64]
-        vault = sessions.get(sid)
+        skey = (tenant_id, sid)
+        vault = sessions.get(skey)
+        if not vault and enc_vault is not None and sid:
+            try:
+                loaded = enc_vault.get_mapping(tenant_id=tenant_id, session_id=sid)
+            except Exception:
+                raise HTTPException(status_code=503, detail="vault load failed")
+            if loaded is not None:
+                vault = SessionVault(session_id=sid)
+                vault._map.update(loaded)
+                vault._rev.update({v: k for k, v in loaded.items()})
+                if len(sessions) < max_sessions:
+                    sessions[skey] = vault
         if not vault:
             raise HTTPException(status_code=404, detail="session not found")
         return {"session_id": sid, "text": vault.deanonymize(text_val)}
 
     @app.delete("/v1/sessions/{session_id}")
-    def delete_session(session_id: str, request: Request, authorization: str | None = Header(default=None)):
+    def delete_session(session_id: str, request: Request, tenant_id: str = "default", authorization: str | None = Header(default=None)):
         _auth_check(request, authorization)
-        v = sessions.pop(session_id, None)
+        t_clean = str(tenant_id)[:64]
+        s_clean = str(session_id)[:64]
+        v = sessions.pop((t_clean, s_clean), None)
         if v:
             v.clear()
-        return {"cleared": v is not None}
+        deleted_persistent = False
+        if enc_vault is not None:
+            try:
+                deleted_persistent = bool(enc_vault.delete_session(tenant_id=t_clean, session_id=s_clean))
+            except Exception:
+                raise HTTPException(status_code=503, detail="vault delete failed")
+        return {"cleared": (v is not None) or deleted_persistent}
 
-    print(f"SUICUNE_GUARD_BEARER_TOKEN={bearer_token}")
+    if not env_token:
+        print(f"SUICUNE_GUARD_BEARER_TOKEN={bearer_token}")
     uvicorn.run(app, host=host, port=port, access_log=False)
     return 0

@@ -34,12 +34,28 @@ export function App() {
   const [matrix, setMatrix] = useState<MatrixCell[]>([]);
   const [history, setHistory] = useState<Summary[]>([]);
   const [filter, setFilter] = useState<string>("ALL");
+  const [token, setToken] = useState<string>(() => sessionStorage.getItem("suicune_api_key") || "");
+  const [authError, setAuthError] = useState<string>("");
+
+  const fetchAll = (apiKey: string) => {
+    const hdrs: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+    setAuthError("");
+    const handle = async (url: string) => {
+      const r = await fetch(url, { headers: hdrs });
+      if (r.status === 401) {
+        setAuthError("Unauthorized (401) — enter a valid RBAC API key above.");
+        return null;
+      }
+      return r.ok ? r.json() : null;
+    };
+    handle("/api/summary").then(setSummary).catch(() => {});
+    handle("/api/findings").then((d) => setFindings(d?.findings || [])).catch(() => {});
+    handle("/api/matrix").then((d) => setMatrix(d?.cells || [])).catch(() => {});
+    handle("/api/history").then((d) => setHistory(d?.runs || [])).catch(() => {});
+  };
 
   useEffect(() => {
-    fetch("/api/summary").then((r) => (r.ok ? r.json() : null)).then(setSummary).catch(() => {});
-    fetch("/api/findings").then((r) => (r.ok ? r.json() : { findings: [] })).then((d) => setFindings(d.findings || [])).catch(() => {});
-    fetch("/api/matrix").then((r) => (r.ok ? r.json() : { cells: [] })).then((d) => setMatrix(d.cells || [])).catch(() => {});
-    fetch("/api/history").then((r) => (r.ok ? r.json() : { runs: [] })).then((d) => setHistory(d.runs || [])).catch(() => {});
+    fetchAll(token);
   }, []);
 
   const visibleFindings = findings.filter((f) => filter === "ALL" || f.status === filter);
@@ -51,6 +67,23 @@ export function App() {
           <h1>LLM-Suicune-CLI</h1>
           <p className="sub">Self-hosted interactive dashboard (127.0.0.1 loopback, zero telemetry)</p>
         </div>
+        <div className="row" style={{ gap: 8, marginBottom: 0 }}>
+          <input
+            type="password"
+            placeholder="Optional RBAC API key"
+            value={token}
+            onChange={(e) => {
+              setToken(e.target.value);
+              if (e.target.value) {
+                sessionStorage.setItem("suicune_api_key", e.target.value);
+              } else {
+                sessionStorage.removeItem("suicune_api_key");
+              }
+            }}
+            style={{ background: "var(--card)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 10px" }}
+          />
+          <button onClick={() => fetchAll(token)}>Connect</button>
+        </div>
         <nav className="tabs">
           {(["overview", "findings", "matrix", "history"] as const).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
@@ -59,6 +92,7 @@ export function App() {
           ))}
         </nav>
       </header>
+      {authError && <div className="card" style={{ borderColor: "#ef4444", marginBottom: 14 }}>{authError}</div>}
 
       {tab === "overview" && (
         <section className="grid">

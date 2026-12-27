@@ -16,10 +16,10 @@ FROM base AS core
 RUN pip install --no-cache-dir -e ".[server,yaml]"
 USER 10001:10001
 EXPOSE 8089
-CMD ["python", "-m", "suicune_cli", "guard", "--serve-loopback", "--host", "127.0.0.1", "--port", "8089"]
+CMD ["python", "-m", "suicune_cli", "guard", "--serve-loopback", "--allow-non-loopback", "--host", "0.0.0.0", "--port", "8089"]
 
 FROM base AS ml
 RUN pip install --no-cache-dir -e ".[server,yaml,ml,vault-encrypted]"
 USER 10001:10001
 EXPOSE 8089
-CMD ["python", "-m", "suicune_cli", "guard", "--serve-loopback", "--host", "127.0.0.1", "--port", "8089"]
+CMD ["python", "-m", "suicune_cli", "guard", "--serve-loopback", "--allow-non-loopback", "--host", "0.0.0.0", "--port", "8089"]

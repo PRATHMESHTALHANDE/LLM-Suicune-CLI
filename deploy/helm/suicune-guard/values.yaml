@@ -1,4 +1,5 @@
-replicaCount: 2
+# Default 1 replica; set shared SUICUNE_GUARD_BEARER_TOKEN Secret & Redis vault before scaling >1.
+replicaCount: 1
 
 image:
   repository: ghcr.io/prathmeshtalhande/llm-suicune-cli
@@ -18,8 +19,9 @@ resources:
     memory: 512Mi
 
 autoscaling:
-  enabled: true
-  minReplicas: 2
+  # Enable only after configuring shared SUICUNE_GUARD_BEARER_TOKEN Secret & Redis vault.
+  enabled: false
+  minReplicas: 1
   maxReplicas: 6
   targetCPUUtilizationPercentage: 75
 

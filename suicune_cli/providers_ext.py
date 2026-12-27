@@ -65,7 +65,7 @@ def call_huggingface_local(
     try:
         from transformers import pipeline  # type: ignore
     except ImportError as exc:
-        raise MissingExtraError("hf_local mode requires `transformers` (planned in Phase 4 [ml] extra; run `pip install transformers`)") from exc
+        raise MissingExtraError("hf_local mode requires optional extra: pip install -e '.[ml]'") from exc
 
     gen = pipeline("text-generation", model=str(model_dir), local_files_only=offline)
     prompt = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
