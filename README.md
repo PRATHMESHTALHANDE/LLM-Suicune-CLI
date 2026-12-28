@@ -432,29 +432,58 @@ OK: all tracked files match MANIFEST.sha256
 ---
 
 ### 19. `config` — Configure one active LLM provider (no secrets saved)
-Saves your single active provider choice (`ollama`, `openai`, `azure_openai`, `gcp_gemini`, `aws_bedrock`, `anthropic`, `cohere`, `mistral`, `custom_http`, `webhook`, `litellm`, `hf_local`, `gguf_local`) to `~/.suicune/provider.json` with `0o600` permissions. Only the env var name (`api_key_env`) is saved — raw keys are rejected.
+Saves your single active provider choice (`ollama`, `openai`, `azure_openai`, `gcp_gemini`, `aws_bedrock`, `anthropic`, `cohere`, `mistral`, `custom_http`, `webhook`, `litellm`, `hf_local`, `gguf_local`) to `~/.suicune/provider.json` with `0o600` permissions. Only the env var name (`api_key_env`) is saved — raw keys (`sk-`, `AIza`, `AKIA`, `ghp_`, JWTs, private keys) are actively rejected.
 ```bash
-python -m suicune_cli config init --provider ollama --model llama3.2
+python -m suicune_cli config init --provider ollama --model qwen2.5-coder:3b
 python -m suicune_cli config show
+python -m suicune_cli config validate
+python -m suicune_cli config clear
 ```
+**Expected output (`config show`):**
+```text
+Provider config: C:\Users\<you>\.suicune\provider.json
+  provider=ollama url=http://127.0.0.1:11434/api/chat model=qwen2.5-coder:3b
+  api_key_env=none (NOT_REQUIRED) allow_hosts=[]
+```
+*(For cloud providers, `config show` reports only `SET` or `MISSING` for `api_key_env` — it never prints the secret value.)*
 
 ---
 
 ### 20. `scan-code` — Offline source-code security scanner
-Point Suicune directly at any AI app folder (`.py`, `.js`, `.ts`, `.go`, `.java`, etc.) with **no running server and no API key**. Detects hardcoded secrets (HMAC-redacted), `eval`/`exec`/`shell=True`, SQL interpolation, raw HTML sinks, prompt concatenation, disabled TLS, missing timeouts/`max_tokens`, and wildcard CORS.
+Point Suicune directly at any AI app folder (`.py`, `.js`, `.ts`, `.tsx`, `.jsx`, `.go`, `.java`, `.cs`, `.rb`, `.php`, `.json`, `.yaml`/`.yml`) with **no running server and no API key**. Detects 8 high-signal patterns:
+- `sc_hardcoded_secret` (`critical`) — API keys / private keys (HMAC-redacted, never stored raw)
+- `sc_code_exec_sink` (`critical`) — `eval()`, `exec()`, `subprocess(..., shell=True)`, `child_process.exec()`
+- `sc_sql_interpolation` (`critical`) — SQL strings built via f-strings / template literals
+- `sc_raw_html_sink` (`high`) — `dangerouslySetInnerHTML`, `.innerHTML =`, `|safe`, `Markup()`
+- `sc_prompt_concat` (`high`) — untrusted input interpolated into system prompt construction
+- `sc_tls_disabled` (`high`) — `verify=False`, `rejectUnauthorized: false`, `InsecureSkipVerify: true`
+- `sc_missing_timeout_or_limit` (`medium`) — LLM API calls lacking `timeout` or `max_tokens` hints
+- `sc_wildcard_cors` (`medium`) — `allow_origins=["*"]` / `Access-Control-Allow-Origin: *`
+
 ```bash
 python -m suicune_cli scan-code ./my_ai_app --out-dir ./code_scan_out
 ```
-Outputs the same 4 standard files (`summary.json`, `results.jsonl`, `report.md`, `audit_checklist.md`) so `dashboard`, `advise`, `diff`, and `export` work immediately.
+**Expected output:**
+```text
+Code scan complete: score=50 grade=D files=2 PASS=1 FAIL=4 sdks=openai out_dir=./code_scan_out
+```
+Skips symlinks, `.git`, `node_modules`, `venv`, binaries, and files > 1 MiB. Outputs the same 4 standard files (`summary.json`, `results.jsonl`, `report.md`, `audit_checklist.md`) so `dashboard`, `advise`, `diff`, and `export` work immediately.
 
 ---
 
 ### 21. `auto` — One-command automated workflow
-Always runs deterministic `scan-code` first (plus optional live `scan` when `--target-url` is passed, or `--trace-file`), builds `dashboard.html` + `remediation.json` + `suggested_suicune.json`, and asks your **one configured LLM** to write a plain-English summary using **HMAC-redacted metadata only** (never uploads raw source code or secrets, and never overrides the deterministic score).
+Always runs deterministic `scan-code` first (plus optional live `scan` when `--target-url` is passed, or `--trace-file`), builds `dashboard.html`, `remediation.json`, and a starter `suggested_suicune.json`, and optionally asks your **one configured LLM** to write a plain-English advisory summary using **HMAC-redacted metadata only** (never uploads raw source code or secrets, and never overrides the deterministic score).
 ```bash
 python -m suicune_cli auto ./my_ai_app --no-llm --out-dir ./auto_out   # 100% offline
 python -m suicune_cli auto ./my_ai_app --out-dir ./auto_out            # uses ~/.suicune/provider.json
 ```
+**Expected output:**
+```text
+Auto scan complete: score=50 grade=D llm_used=False out_dir=./auto_out
+```
+**Important:** LLM output in `auto_report.md` is strictly **advisory** — small local models may occasionally suggest non-existent commands. Always trust the deterministic findings in `code_scan/` and `dashboard.html`.
+
+> **Ollama tip:** On laptops with limited RAM/VRAM, warm up the model once (`ollama run qwen2.5-coder:3b "hi"`) before running `auto` so the first request does not hit the default 15s HTTP timeout.
 
 <details>
 <summary><strong>Exit Code Reference (For CI/CD Scripts)</strong></summary>
@@ -476,6 +505,9 @@ python -m suicune_cli auto ./my_ai_app --out-dir ./auto_out            # uses ~/
 | `doctor` | Core, manifest & `--model-dir` OK | Manifest mismatch / Python < 3.10 / bad `--model-dir` | — | — | — | — |
 | `setup` | Printed / installed | Pip/step failure | Invalid profile / symlink venv / cancelled | Runtime error | — | — |
 | `verify` | Manifest OK | Hash mismatch / missing / malformed manifest | — | — | — | — |
+| `config` | Saved / shown / validated / cleared | — | Missing `--provider`, invalid key/secret, symlink, missing file | IO error | — | — |
+| `scan-code` | Clean | Finding >= `--fail-on` | Symlink / missing path | Runtime error | — | — |
+| `auto` | Clean | Finding >= `--fail-on` | Invalid config / path | Runtime error | — | — |
 
 </details>
 
