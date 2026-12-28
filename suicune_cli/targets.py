@@ -195,10 +195,10 @@ def build_conversation_request(
     if target_mode == "gcp_gemini":
         if api_key_env:
             tok = _get_token(api_key_env)
-            if tok.startswith("AIza"):
-                headers["x-goog-api-key"] = tok
-            else:
+            if tok.startswith("ya29.") or "aiplatform.googleapis.com" in url.lower():
                 headers["Authorization"] = f"Bearer {tok}"
+            else:
+                headers["x-goog-api-key"] = tok
         contents = [
             {"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
             for m in messages

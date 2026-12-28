@@ -230,11 +230,12 @@ def call_configured_provider(
     messages: list[dict[str, str]],
     *,
     system_prompt: str | None = None,
+    timeout_s: float = 15.0,
 ) -> str:
     """Invoke the single configured provider reusing Suicune's existing transport adapters."""
     prov = cfg["provider"]
     if prov == "litellm":
-        txt, _ = call_litellm(model=cfg.get("model", ""), messages=messages, system_prompt=system_prompt)
+        txt, _ = call_litellm(model=cfg.get("model", ""), messages=messages, system_prompt=system_prompt, timeout_s=timeout_s)
         return txt
     if prov == "hf_local":
         mdir = cfg.get("model_dir", "")
@@ -262,4 +263,5 @@ def call_configured_provider(
         http_body_template=cfg.get("http_body_template") or None,
         http_response_path=cfg.get("http_response_path") or None,
         http_auth_header=cfg.get("http_auth_header") or None,
+        timeout_s=timeout_s,
     )

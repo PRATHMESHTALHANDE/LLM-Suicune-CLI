@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from suicune_cli.auto import run_auto_workflow
+from suicune_cli.auto import _flag_unknown_cli_commands, run_auto_workflow
 from suicune_cli.cli import main as cli_main
 from suicune_cli.code_scanner import scan_code
 from suicune_cli.config import ConfigError
@@ -154,6 +154,87 @@ class TestConfigScanCodeAuto(unittest.TestCase):
             rc = cli_main(["auto", str(app), "--no-llm", "--out-dir", str(out_off)])
             self.assertEqual(rc, 1)  # critical findings present
             self.assertTrue((out_off / "auto_summary.json").is_file())
+
+    def test_ast_ignores_strings_and_comments_and_exclude_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "proj"
+            app.mkdir()
+            (app / "tests").mkdir()
+            (app / "catalogs").mkdir()
+            # String literals & comments must NOT trigger AST rules
+            (app / "safe_notes.py").write_text(
+                "# eval(user_input) verify=False\n"
+                "MOCK = \"eval('1+1')\"\n"
+                "MSG = 'subprocess.run(x, shell=True)'\n",
+                encoding="utf-8",
+            )
+            # Real AST violations MUST trigger
+            (app / "real_bug.py").write_text(
+                "import subprocess\n"
+                "def bad(x):\n"
+                "    subprocess.run(x, shell=True)\n"
+                "    return f'SELECT * FROM t WHERE id={x}'\n",
+                encoding="utf-8",
+            )
+            # Files inside tests/ and catalogs/ should be skipped when exclude_tests=True
+            (app / "tests" / "test_demo.py").write_text("eval('1')\n", encoding="utf-8")
+            (app / "catalogs" / "rules.json").write_text('{"p": "eval("}\n', encoding="utf-8")
+
+            out_dir = Path(td) / "ast_out"
+            _sum, findings, disc = scan_code(app, out_dir=out_dir, exclude_tests=True)
+            self.assertEqual(disc["files_scanned"], 2)
+            by_probe = [f for f in findings if f["status"] == "FAIL"]
+            self.assertTrue(all("safe_notes.py" not in f["probe_id"] for f in by_probe))
+            dids = {f["detector_id"] for f in by_probe}
+            self.assertIn("sc_code_exec_sink", dids)
+            self.assertIn("sc_sql_interpolation", dids)
+
+    def test_auto_grounding_timeout_and_sc_remediations(self) -> None:
+        from suicune_cli.config import load_catalogs
+        from suicune_cli.remediation import build_remediation_plan
+
+        cats = load_catalogs(BASE_DIR)
+        expected_sc = {
+            "sc_hardcoded_secret",
+            "sc_code_exec_sink",
+            "sc_sql_interpolation",
+            "sc_raw_html_sink",
+            "sc_prompt_concat",
+            "sc_tls_disabled",
+            "sc_missing_timeout_or_limit",
+            "sc_wildcard_cors",
+        }
+        self.assertTrue(expected_sc.issubset(set(cats.remediations.keys())))
+        plan = build_remediation_plan(
+            [{"detector_id": "sc_code_exec_sink", "severity": "critical", "status": "FAIL"}],
+            cats.remediations,
+        )
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(plan[0]["id"], "sc_code_exec_sink")
+
+        # Hallucinated command detector
+        self.assertEqual(_flag_unknown_cli_commands("Run suicune update and suicune scan."), ["update"])
+        self.assertEqual(_flag_unknown_cli_commands("Run suicune scan-code and suicune dashboard."), [])
+
+        # Timeout forwarded to call_configured_provider
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "app"
+            app.mkdir()
+            (app / "a.py").write_text("x = 1\n", encoding="utf-8")
+            cfg = build_provider_config(provider="ollama", model="qwen2.5-coder:3b")
+            with mock.patch("suicune_cli.auto.call_configured_provider", return_value="Try suicune update") as m_call:
+                res = run_auto_workflow(
+                    base_dir=BASE_DIR,
+                    target_path=app,
+                    out_dir=Path(td) / "out",
+                    provider_cfg=cfg,
+                    use_llm=True,
+                    timeout_s=60.0,
+                )
+            self.assertEqual(m_call.call_args.kwargs.get("timeout_s"), 60.0)
+            self.assertEqual(res["hallucinated_commands"], ["update"])
+            report_txt = (Path(td) / "out" / "auto_report.md").read_text(encoding="utf-8")
+            self.assertIn("unknown command(s): `suicune update`", report_txt)
 
 
 if __name__ == "__main__":
