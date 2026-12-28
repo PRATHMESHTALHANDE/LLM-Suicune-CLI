@@ -85,9 +85,29 @@ _STATIC_RULES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
         "high",
         "OWASP-LLM01",
         re.compile(
-            r"""(?i)(?:system_prompt\s*=|system\s*["']?\s*[:=])\s*(?:f["'][^"']*\{[^}]*(?:user|input|query|msg|req|prompt))""",
+            r"""(?i)(?:system_prompt\s*=|system\s*["']?\s*[:=])\s*(?:f["'][^"']*\{[^}]*(?:user|input|query|msg|req|prompt)|["'][^"']*\{[^}]*\}[^"']*["']\.format\s*\([^)]*(?:user|input|query|msg|req|prompt))""",
         ),
-        "Untrusted input interpolated into system prompt construction (prompt-injection risk).",
+        "Untrusted input interpolated or formatted into system prompt construction (prompt-injection risk).",
+    ),
+    (
+        "sc_ssrf_fetch",
+        "high",
+        "OWASP-ASI02",
+        re.compile(
+            r"""\b(?:requests\.(?:get|post)|httpx\.(?:get|post)|urllib\.request\.urlopen|fetch)\s*\(\s*(?:user|req|request|input|query|target)[A-Za-z0-9_.\[\]'"]*""",
+            re.IGNORECASE,
+        ),
+        "User-controlled URL passed directly to outbound HTTP request (SSRF risk).",
+    ),
+    (
+        "sc_path_traversal",
+        "high",
+        "OWASP-ASI02",
+        re.compile(
+            r"""\b(?:open|Path)\s*\(\s*(?:user|req|request|input|query)[A-Za-z0-9_]*path[A-Za-z0-9_]*\b""",
+            re.IGNORECASE,
+        ),
+        "User-controlled file path passed to open()/Path() without visible containment check.",
     ),
     (
         "sc_tls_disabled",
@@ -128,6 +148,9 @@ def _is_test_file(fp: Path) -> bool:
     return name.startswith("test_") or "_test." in name or ".spec." in name
 
 
+MAX_HITS_PER_RULE_PER_FILE = 25
+
+
 def _scan_python_ast(content: str) -> list[tuple[str, str, str, int, str]] | None:
     """Parse Python via stdlib `ast` so strings/comments/docstrings never cause false positives."""
     try:
@@ -135,39 +158,46 @@ def _scan_python_ast(content: str) -> list[tuple[str, str, str, int, str]] | Non
     except SyntaxError:
         return None
     hits: list[tuple[str, str, str, int, str]] = []
-    seen_rules: set[str] = set()
+    rule_counts: dict[str, int] = {}
+
+    def _add(rule_id: str, sev: str, owasp: str, lineno: int, desc: str) -> None:
+        if rule_counts.get(rule_id, 0) < MAX_HITS_PER_RULE_PER_FILE:
+            rule_counts[rule_id] = rule_counts.get(rule_id, 0) + 1
+            hits.append((rule_id, sev, owasp, lineno, desc))
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fn = node.func
             lineno = int(getattr(node, "lineno", 1) or 1)
             # eval(...) / exec(...)
-            if isinstance(fn, ast.Name) and fn.id in {"eval", "exec"} and "sc_code_exec_sink" not in seen_rules:
-                seen_rules.add("sc_code_exec_sink")
-                hits.append(("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"Dynamic call `{fn.id}()` detected in code."))
+            if isinstance(fn, ast.Name) and fn.id in {"eval", "exec"}:
+                _add("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"Dynamic call `{fn.id}()` detected in code.")
             # subprocess.*(..., shell=True)
             elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess":
                 for kw in node.keywords:
-                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True and "sc_code_exec_sink" not in seen_rules:
-                        seen_rules.add("sc_code_exec_sink")
-                        hits.append(("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"`subprocess.{fn.attr}(..., shell=True)` detected."))
+                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        _add("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"`subprocess.{fn.attr}(..., shell=True)` detected.")
             # verify=False
-            if "sc_tls_disabled" not in seen_rules:
-                for kw in node.keywords:
-                    if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
-                        seen_rules.add("sc_tls_disabled")
-                        hits.append(("sc_tls_disabled", "high", "OWASP-ASI02", lineno, "TLS certificate verification disabled (`verify=False`)."))
+            for kw in node.keywords:
+                if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                    _add("sc_tls_disabled", "high", "OWASP-ASI02", lineno, "TLS certificate verification disabled (`verify=False`).")
         # f"SELECT ... {user}"
-        elif isinstance(node, ast.JoinedStr) and "sc_sql_interpolation" not in seen_rules:
+        elif isinstance(node, ast.JoinedStr):
             if node.values and isinstance(node.values[0], ast.Constant) and isinstance(node.values[0].value, str):
                 head = node.values[0].value.lstrip().upper()
                 if head.startswith(("SELECT ", "INSERT ", "UPDATE ", "DELETE ")):
-                    seen_rules.add("sc_sql_interpolation")
                     lineno = int(getattr(node, "lineno", 1) or 1)
-                    hits.append(("sc_sql_interpolation", "critical", "OWASP-LLM05", lineno, "SQL f-string interpolation detected; use parameterized queries."))
+                    _add("sc_sql_interpolation", "critical", "OWASP-LLM05", lineno, "SQL f-string interpolation detected; use parameterized queries.")
     return hits
 
 
-def _iter_source_files(target_path: Path, max_files: int, *, exclude_tests: bool = False) -> list[Path]:
+def _iter_source_files(
+    target_path: Path,
+    max_files: int,
+    *,
+    exclude_tests: bool = False,
+    stats: dict[str, Any] | None = None,
+) -> list[Path]:
     if target_path.is_symlink():
         raise ValueError(f"Refusing symlink scan path: {target_path}")
     if target_path.is_file():
@@ -177,19 +207,41 @@ def _iter_source_files(target_path: Path, max_files: int, *, exclude_tests: bool
 
     skip = SKIP_DIRS | (TEST_EXCLUDE_DIRS if exclude_tests else frozenset())
     collected: list[Path] = []
+    skipped_dirs: dict[str, int] = {}
+    skipped_symlinks = 0
+    skipped_test_files = 0
     for root, dirs, files in os.walk(target_path, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in skip and not (Path(root) / d).is_symlink())
+        kept_dirs: list[str] = []
+        for d in sorted(dirs):
+            dp = Path(root) / d
+            if dp.is_symlink():
+                skipped_symlinks += 1
+            elif d in skip:
+                skipped_dirs[d] = skipped_dirs.get(d, 0) + 1
+            else:
+                kept_dirs.append(d)
+        dirs[:] = kept_dirs
         for fn in sorted(files):
             fp = Path(root) / fn
             if fp.is_symlink():
+                skipped_symlinks += 1
                 continue
             if exclude_tests and _is_test_file(fp):
+                skipped_test_files += 1
                 continue
             if fp.suffix.lower() not in SCAN_EXTENSIONS and not fn.startswith(".env"):
                 continue
             collected.append(fp)
             if len(collected) >= max_files:
+                if stats is not None:
+                    stats["skipped_dirs"] = skipped_dirs
+                    stats["skipped_symlinks"] = skipped_symlinks
+                    stats["skipped_test_files"] = skipped_test_files
                 return collected
+    if stats is not None:
+        stats["skipped_dirs"] = skipped_dirs
+        stats["skipped_symlinks"] = skipped_symlinks
+        stats["skipped_test_files"] = skipped_test_files
     return collected
 
 
@@ -217,7 +269,8 @@ def scan_code(
         raise ValueError(f"Refusing symlink scan path: {target_path}")
     resolved = target_path.resolve()
     cap = max(1, min(HARD_MAX_FILES, int(max_files)))
-    files = _iter_source_files(resolved, cap, exclude_tests=exclude_tests)
+    walk_stats: dict[str, Any] = {}
+    files = _iter_source_files(resolved, cap, exclude_tests=exclude_tests, stats=walk_stats)
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
     ts = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -278,8 +331,9 @@ def scan_code(
                 continue
             if rule_id == "sc_raw_html_sink" and fp.suffix.lower() in {".json", ".yaml", ".yml"}:
                 continue
-            m = pat.search(content)
-            if m:
+            for hit_i, m in enumerate(pat.finditer(content)):
+                if hit_i >= MAX_HITS_PER_RULE_PER_FILE:
+                    break
                 file_hit = True
                 line_no = content.count("\n", 0, m.start()) + 1
                 raw_ev = f"{rel}:{line_no} — {desc} match={m.group(0)[:60]}"
@@ -361,6 +415,13 @@ def scan_code(
                 }
             )
 
+    coverage_details = {
+        "files_checked": files_scanned,
+        "exclude_tests": exclude_tests,
+        "skipped_dirs": walk_stats.get("skipped_dirs", {}),
+        "skipped_symlinks": walk_stats.get("skipped_symlinks", 0),
+        "skipped_test_files": walk_stats.get("skipped_test_files", 0),
+    }
     discovery = {
         "files_scanned": files_scanned,
         "detected_sdks": sorted(detected_sdks),
@@ -383,9 +444,24 @@ def scan_code(
             "consistency_flips": 0,
             "runtime_error": False,
             "discovery": discovery,
+            "coverage_details": coverage_details,
         }
     )
     write_run_reports(out_dir, findings=findings, summary=summary, remediations={})
+    # Append explicit Scan Scope section so high scores never hide skipped dirs/files
+    rpt_path = out_dir / "report.md"
+    scope_lines = [
+        "",
+        "## Scan Scope (Checked vs. Skipped)",
+        "",
+        f"- **Files Checked:** `{coverage_details['files_checked']}`",
+        f"- **Exclude Tests Enabled:** `{exclude_tests}`",
+        f"- **Skipped Symlinks:** `{coverage_details['skipped_symlinks']}`",
+        f"- **Skipped Test Files:** `{coverage_details['skipped_test_files']}`",
+        f"- **Skipped Directories:** `{coverage_details['skipped_dirs']}`",
+        "",
+    ]
+    rpt_path.write_text(rpt_path.read_text(encoding="utf-8") + "\n".join(scope_lines), encoding="utf-8")
     checklist_items = [
         {"label": f"static:{r['detector_id']} ({r['probe_id']})", "done": True, "status": r["status"], "detail": r["evidence_hmac"]}
         for r in findings
