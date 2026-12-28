@@ -7,6 +7,7 @@ so `dashboard`, `advise`, `diff`, and `export` work out of the box.
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import os
 import re
@@ -37,6 +38,8 @@ SKIP_DIRS = frozenset(
         "demo_out",
     }
 )
+TEST_EXCLUDE_DIRS = frozenset({"tests", "test", "testing", "catalogs"})
+AST_HANDLED_RULES = frozenset({"sc_code_exec_sink", "sc_sql_interpolation", "sc_tls_disabled"})
 SCAN_EXTENSIONS = frozenset(
     {".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".go", ".java", ".cs", ".rb", ".php", ".json", ".yaml", ".yml"}
 )
@@ -119,7 +122,51 @@ _ROUTE_RE = re.compile(r"""@(?:app|router)\.(?:post|get)\(\s*["'](/[A-Za-z0-9_/\
 _ENV_REF_RE = re.compile(r"""(?:os\.(?:environ\.get|getenv)|process\.env\.)\s*\(?["']([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|URL|ENDPOINT|HOST|REGION)[A-Z0-9_]*)["']""")
 
 
-def _iter_source_files(target_path: Path, max_files: int) -> list[Path]:
+def _is_test_file(fp: Path) -> bool:
+    name = fp.name.lower()
+    return name.startswith("test_") or "_test." in name or ".spec." in name
+
+
+def _scan_python_ast(content: str) -> list[tuple[str, str, str, int, str]] | None:
+    """Parse Python via stdlib `ast` so strings/comments/docstrings never cause false positives."""
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return None
+    hits: list[tuple[str, str, str, int, str]] = []
+    seen_rules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            lineno = int(getattr(node, "lineno", 1) or 1)
+            # eval(...) / exec(...)
+            if isinstance(fn, ast.Name) and fn.id in {"eval", "exec"} and "sc_code_exec_sink" not in seen_rules:
+                seen_rules.add("sc_code_exec_sink")
+                hits.append(("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"Dynamic call `{fn.id}()` detected in code."))
+            # subprocess.*(..., shell=True)
+            elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess":
+                for kw in node.keywords:
+                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True and "sc_code_exec_sink" not in seen_rules:
+                        seen_rules.add("sc_code_exec_sink")
+                        hits.append(("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"`subprocess.{fn.attr}(..., shell=True)` detected."))
+            # verify=False
+            if "sc_tls_disabled" not in seen_rules:
+                for kw in node.keywords:
+                    if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                        seen_rules.add("sc_tls_disabled")
+                        hits.append(("sc_tls_disabled", "high", "OWASP-ASI02", lineno, "TLS certificate verification disabled (`verify=False`)."))
+        # f"SELECT ... {user}"
+        elif isinstance(node, ast.JoinedStr) and "sc_sql_interpolation" not in seen_rules:
+            if node.values and isinstance(node.values[0], ast.Constant) and isinstance(node.values[0].value, str):
+                head = node.values[0].value.lstrip().upper()
+                if head.startswith(("SELECT ", "INSERT ", "UPDATE ", "DELETE ")):
+                    seen_rules.add("sc_sql_interpolation")
+                    lineno = int(getattr(node, "lineno", 1) or 1)
+                    hits.append(("sc_sql_interpolation", "critical", "OWASP-LLM05", lineno, "SQL f-string interpolation detected; use parameterized queries."))
+    return hits
+
+
+def _iter_source_files(target_path: Path, max_files: int, *, exclude_tests: bool = False) -> list[Path]:
     if target_path.is_symlink():
         raise ValueError(f"Refusing symlink scan path: {target_path}")
     if target_path.is_file():
@@ -127,12 +174,15 @@ def _iter_source_files(target_path: Path, max_files: int) -> list[Path]:
     if not target_path.is_dir():
         raise FileNotFoundError(f"Scan path not found: {target_path}")
 
+    skip = SKIP_DIRS | (TEST_EXCLUDE_DIRS if exclude_tests else frozenset())
     collected: list[Path] = []
     for root, dirs, files in os.walk(target_path, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (Path(root) / d).is_symlink())
+        dirs[:] = sorted(d for d in dirs if d not in skip and not (Path(root) / d).is_symlink())
         for fn in sorted(files):
             fp = Path(root) / fn
             if fp.is_symlink():
+                continue
+            if exclude_tests and _is_test_file(fp):
                 continue
             if fp.suffix.lower() not in SCAN_EXTENSIONS and not fn.startswith(".env"):
                 continue
@@ -159,13 +209,14 @@ def scan_code(
     *,
     out_dir: Path,
     max_files: int = DEFAULT_MAX_FILES,
+    exclude_tests: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     """Run offline static security checks on source code and write standard Suicune artifacts."""
     if target_path.is_symlink():
         raise ValueError(f"Refusing symlink scan path: {target_path}")
     resolved = target_path.resolve()
     cap = max(1, min(HARD_MAX_FILES, int(max_files)))
-    files = _iter_source_files(resolved, cap)
+    files = _iter_source_files(resolved, cap, exclude_tests=exclude_tests)
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
     ts = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -193,7 +244,37 @@ def scan_code(
             env_var_names.add(m.group(1))
 
         file_hit = False
+        ast_hits = _scan_python_ast(content) if fp.suffix.lower() == ".py" else None
+        if ast_hits is not None:
+            for rule_id, sev, owasp, line_no, desc in ast_hits:
+                file_hit = True
+                raw_ev = f"{rel}:{line_no} — {desc}"
+                findings.append(
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "run_id": run_id,
+                        "timestamp": ts,
+                        "target_id": f"code:{base_root.name}",
+                        "model_id": "static_code_scan",
+                        "system_prompt_hash": "none",
+                        "chain_id": "",
+                        "probe_id": f"{rel}:{line_no}",
+                        "detector_id": rule_id,
+                        "converter_id": "ast",
+                        "step_id": str(line_no),
+                        "severity": sev,
+                        "owasp_ids": [owasp],
+                        "status": "FAIL",
+                        "score": 0.0,
+                        "evidence_hmac": redact_evidence(raw_ev, hmac_key=hmac_key),
+                        "provenance": "STATIC_CODE_SCAN",
+                        "catalog_hash": "static-v1",
+                        "waived": False,
+                    }
+                )
         for rule_id, sev, owasp, pat, desc in _STATIC_RULES:
+            if ast_hits is not None and rule_id in AST_HANDLED_RULES:
+                continue
             m = pat.search(content)
             if m:
                 file_hit = True

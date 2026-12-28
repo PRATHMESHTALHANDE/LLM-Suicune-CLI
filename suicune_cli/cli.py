@@ -366,6 +366,7 @@ def build_parser() -> argparse.ArgumentParser:
     sc_p.add_argument("--out-dir", type=Path, default=Path("suicune_out/code_scan"))
     sc_p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
     sc_p.add_argument("--max-files", type=int, default=DEFAULT_MAX_FILES)
+    sc_p.add_argument("--exclude-tests", action="store_true", help="Skip tests/, test/, testing/, catalogs/, and test_*/*_test files")
     sc_p.add_argument("--format", choices=["text", "json"], default="text")
 
     # auto
@@ -383,6 +384,8 @@ def build_parser() -> argparse.ArgumentParser:
     au_p.add_argument("--target-mode", default=None, help="Optional live target mode override")
     au_p.add_argument("--trace-file", type=Path, default=None, help="Optional JSONL agent trace file to replay")
     au_p.add_argument("--no-llm", action="store_true", help="Skip LLM advisory summary (100% offline)")
+    au_p.add_argument("--exclude-tests", action="store_true", help="Skip tests/, catalogs/, and test_*/*_test files during code scan")
+    au_p.add_argument("--timeout", type=float, default=60.0, help="LLM advisory HTTP timeout in seconds (default: 60)")
     au_p.add_argument("--max-requests", type=int, default=6)
     au_p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
     au_p.add_argument("--out-dir", type=Path, default=Path("suicune_out/auto"))
@@ -477,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "scan-code":
             try:
                 summary, findings, discovery = scan_code(
-                    args.path, out_dir=args.out_dir, max_files=args.max_files
+                    args.path, out_dir=args.out_dir, max_files=args.max_files, exclude_tests=args.exclude_tests
                 )
             except ValueError as exc:
                 raise ConfigError(str(exc)) from exc
@@ -520,6 +523,8 @@ def main(argv: list[str] | None = None) -> int:
                 trace_file=args.trace_file,
                 max_requests=args.max_requests,
                 use_llm=not args.no_llm,
+                timeout_s=args.timeout,
+                exclude_tests=args.exclude_tests,
             )
             cs = auto_res["code_scan"]
             print(
