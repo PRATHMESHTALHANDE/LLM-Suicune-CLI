@@ -36,6 +36,7 @@ SKIP_DIRS = frozenset(
         "build",
         "suicune_out",
         "demo_out",
+        "vendor",
     }
 )
 TEST_EXCLUDE_DIRS = frozenset({"tests", "test", "testing", "catalogs"})
@@ -67,7 +68,7 @@ _STATIC_RULES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
         "critical",
         "OWASP-LLM05",
         re.compile(
-            r"""(?:f["']\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^"']*\{|`\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{)""",
+            r"""(?:f["']\s*(?:SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)\b[^"']*\{|`\s*(?:SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)\b[^`]*\$\{)""",
             re.IGNORECASE,
         ),
         "SQL string interpolation detected; use parameterized queries instead.",
@@ -274,6 +275,8 @@ def scan_code(
                 )
         for rule_id, sev, owasp, pat, desc in _STATIC_RULES:
             if ast_hits is not None and rule_id in AST_HANDLED_RULES:
+                continue
+            if rule_id == "sc_raw_html_sink" and fp.suffix.lower() in {".json", ".yaml", ".yml"}:
                 continue
             m = pat.search(content)
             if m:
