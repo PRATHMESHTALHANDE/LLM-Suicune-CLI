@@ -12,9 +12,9 @@
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
-  <img alt="Subcommands" src="https://img.shields.io/badge/Commands-18-0284C7?style=for-the-badge" />
+  <img alt="Subcommands" src="https://img.shields.io/badge/Commands-21-0284C7?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-76%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-79%20Passing-15803D?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
@@ -23,7 +23,7 @@
   <a href="#-which-command-should-i-use">Quick Picker</a> &nbsp;•&nbsp;
   <a href="#-requirements--setup">Setup</a> &nbsp;•&nbsp;
   <a href="#-5-minute-quickstart">Quickstart</a> &nbsp;•&nbsp;
-  <a href="#-all-18-commands--expected-results">All 18 Commands</a> &nbsp;•&nbsp;
+  <a href="#-all-21-commands--expected-results">All 21 Commands</a> &nbsp;•&nbsp;
   <a href="#-real-world-recipes">Recipes</a> &nbsp;•&nbsp;
   <a href="#-folder-structure">Folders</a> &nbsp;•&nbsp;
   <a href="#-dashboard--scoring">Dashboard</a> &nbsp;•&nbsp;
@@ -63,6 +63,8 @@ When you build an app with an LLM (OpenAI, Gemini, Claude, Bedrock, Ollama, or y
 
 > **Standalone Project:** Completely independent from [`LLM-Suicune` (`llm-redteam-skill`)](https://github.com/PRATHMESHTALHANDE/LLM-Suicune). Zero code is copied from external security tools.
 >
+> **Agent / IDE Integration:** See [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md) for using Suicune with Cursor, Claude Code, Antigravity, or Codex CLI.
+>
 > **Roadmap:** Levels 1 and 2 are complete on `main`. A full blueprint for optional future work is documented in [docs/LEVEL3_IMPLEMENTATION_PLAN.md](docs/LEVEL3_IMPLEMENTATION_PLAN.md).
 
 ---
@@ -73,6 +75,9 @@ Pick your goal — jump straight to the right command:
 
 | I want to… | Use this command |
 | --- | --- |
+| Scan a source-code folder offline (no LLM needed) | `scan-code C:\path\to\my-app` |
+| Save one active LLM provider (keys stay in env vars) | `config init --provider ollama --model llama3.2` |
+| Run code scan + dashboard + optional LLM summary in one step | `auto C:\path\to\my-app` |
 | Try Suicune safely offline (no LLM needed) | `scan --target-mode mock_hardened` / `mock_vulnerable` |
 | Check my local Ollama / vLLM / LM Studio model | `scan --target-mode ollama --target-url ...` |
 | Test **my own** web API / chatbot (`/api/chat`) | `scan --target-mode custom_http --target-url ...` |
@@ -173,7 +178,7 @@ Open `./suicune_out/dashboard.html` in any browser to explore your score gauge, 
 
 ---
 
-## 🧰 All 18 Commands & Expected Results
+## 🧰 All 21 Commands & Expected Results
 
 Every command below uses `python -m suicune_cli` (or `suicune` if installed with `pip install -e .`).
 
@@ -424,6 +429,33 @@ python -m suicune_cli verify
 OK: all tracked files match MANIFEST.sha256
 ```
 
+---
+
+### 19. `config` — Configure one active LLM provider (no secrets saved)
+Saves your single active provider choice (`ollama`, `openai`, `azure_openai`, `gcp_gemini`, `aws_bedrock`, `anthropic`, `cohere`, `mistral`, `custom_http`, `webhook`, `litellm`, `hf_local`, `gguf_local`) to `~/.suicune/provider.json` with `0o600` permissions. Only the env var name (`api_key_env`) is saved — raw keys are rejected.
+```bash
+python -m suicune_cli config init --provider ollama --model llama3.2
+python -m suicune_cli config show
+```
+
+---
+
+### 20. `scan-code` — Offline source-code security scanner
+Point Suicune directly at any AI app folder (`.py`, `.js`, `.ts`, `.go`, `.java`, etc.) with **no running server and no API key**. Detects hardcoded secrets (HMAC-redacted), `eval`/`exec`/`shell=True`, SQL interpolation, raw HTML sinks, prompt concatenation, disabled TLS, missing timeouts/`max_tokens`, and wildcard CORS.
+```bash
+python -m suicune_cli scan-code ./my_ai_app --out-dir ./code_scan_out
+```
+Outputs the same 4 standard files (`summary.json`, `results.jsonl`, `report.md`, `audit_checklist.md`) so `dashboard`, `advise`, `diff`, and `export` work immediately.
+
+---
+
+### 21. `auto` — One-command automated workflow
+Always runs deterministic `scan-code` first (plus optional live `scan` when `--target-url` is passed, or `--trace-file`), builds `dashboard.html` + `remediation.json` + `suggested_suicune.json`, and asks your **one configured LLM** to write a plain-English summary using **HMAC-redacted metadata only** (never uploads raw source code or secrets, and never overrides the deterministic score).
+```bash
+python -m suicune_cli auto ./my_ai_app --no-llm --out-dir ./auto_out   # 100% offline
+python -m suicune_cli auto ./my_ai_app --out-dir ./auto_out            # uses ~/.suicune/provider.json
+```
+
 <details>
 <summary><strong>Exit Code Reference (For CI/CD Scripts)</strong></summary>
 
@@ -516,12 +548,16 @@ LLM-Suicune-CLI/
 ├── README.md                      # This end-user guide
 ├── LICENSE                        # MIT License
 ├── pyproject.toml                 # Zero-dep core + 10 opt-in optional extras
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (57 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (60 tracked files)
 ├── assets/banner.jpg              # Banner image
 ├── docs/
+│   ├── AGENT_USAGE.md             # Cursor / Claude Code / Antigravity / Codex CLI guide
 │   └── LEVEL3_IMPLEMENTATION_PLAN.md  # Detailed future blueprint for Level 3
-├── suicune_cli/                   # Pure-Python core CLI package (40 modules)
-│   ├── cli.py                     # All 18 subcommands
+├── suicune_cli/                   # Pure-Python core CLI package (43 modules)
+│   ├── cli.py                     # All 21 subcommands
+│   ├── provider_config.py         # Single-provider non-secret config manager
+│   ├── code_scanner.py            # Offline pure-stdlib static source-code scanner
+│   ├── auto.py                    # Bounded single-provider auto-orchestrator
 │   ├── doctor.py                  # `doctor` & isolated-venv `setup`
 │   ├── policy.py                  # Pre-DNS allowlist, IP-pinned TLS, SSRF/CRLF guards
 │   ├── targets.py                 # LLM/REST/cloud adapters & mocks
@@ -549,7 +585,7 @@ LLM-Suicune-CLI/
 ├── ui/                            # Optional React + Vite + TypeScript dashboard source
 ├── deploy/                        # Hardened Dockerfile, docker-compose.yml, Helm chart
 ├── migrations/                    # Alembic scaffold for [db]
-└── tests/                         # 76 offline unit & end-to-end tests
+└── tests/                         # 79 offline unit & end-to-end tests
 ```
 
 ---

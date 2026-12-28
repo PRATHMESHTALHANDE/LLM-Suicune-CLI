@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (18 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (21 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from suicune_cli.adaptive import run_adaptive_campaign
+from suicune_cli.auto import run_auto_workflow
 from suicune_cli.buffs import STATIC_BUFFS, apply_static_buff
 from suicune_cli.calibration import build_reference_stats, load_calibration_ref, score_with_calibration
 from suicune_cli.campaign_db import (
@@ -22,11 +23,21 @@ from suicune_cli.campaign_db import (
     run_alembic_migrations,
 )
 from suicune_cli.chains import ChainSchemaError, evaluate_chain
+from suicune_cli.code_scanner import DEFAULT_MAX_FILES, scan_code
 from suicune_cli.converters_mm import extract_pdf_text, wrap_prompt_image_card, wrap_prompt_pdf, wrap_prompt_qr
 from suicune_cli.datasets import load_benchmark_dataset
 from suicune_cli.pkg_snapshots import load_package_snapshot
 from suicune_cli.plugins_gen import SUPPORTED_PLUGINS, generate_probes
 from suicune_cli.config import ConfigError, load_catalogs, load_config_file
+from suicune_cli.provider_config import (
+    SUPPORTED_PROVIDERS,
+    build_provider_config,
+    clear_provider_config,
+    default_provider_config_path,
+    load_provider_config,
+    provider_status,
+    save_provider_config,
+)
 from suicune_cli.dashboard import render_diff_html, write_dashboard
 from suicune_cli.doctor import (
     build_setup_plan,
@@ -332,6 +343,50 @@ def build_parser() -> argparse.ArgumentParser:
     set_p.add_argument("--allow-system-python", action="store_true", help="Install into current Python instead of an isolated venv")
     set_p.add_argument("--format", choices=["text", "json"], default="text")
 
+    # config
+    cfg_p = sub.add_parser("config", help="Configure one active LLM provider (stores api_key_env name only, never secrets).")
+    cfg_p.add_argument("action", choices=["init", "show", "validate", "clear"])
+    cfg_p.add_argument("--config", type=Path, default=None, help="Config path (default: ~/.suicune/provider.json)")
+    cfg_p.add_argument("--provider", choices=sorted(SUPPORTED_PROVIDERS), default=None)
+    cfg_p.add_argument("--url", default="")
+    cfg_p.add_argument("--model", default="")
+    cfg_p.add_argument("--api-key-env", default="")
+    cfg_p.add_argument("--aws-region", default="")
+    cfg_p.add_argument("--allow-host", action="append", default=None)
+    cfg_p.add_argument("--allow-private", action="store_true")
+    cfg_p.add_argument("--http-body-template", default="")
+    cfg_p.add_argument("--http-response-path", default="")
+    cfg_p.add_argument("--http-auth-header", default="")
+    cfg_p.add_argument("--model-dir", default="")
+    cfg_p.add_argument("--format", choices=["text", "json"], default="text")
+
+    # scan-code
+    sc_p = sub.add_parser("scan-code", help="Offline pure-stdlib static security scan for an AI app folder or file.")
+    sc_p.add_argument("path", type=Path, help="Source folder or file to scan offline")
+    sc_p.add_argument("--out-dir", type=Path, default=Path("suicune_out/code_scan"))
+    sc_p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
+    sc_p.add_argument("--max-files", type=int, default=DEFAULT_MAX_FILES)
+    sc_p.add_argument("--format", choices=["text", "json"], default="text")
+
+    # auto
+    au_p = sub.add_parser("auto", help="Run deterministic scan-code (+ optional live/trace) + dashboard + optional single-provider LLM summary.")
+    au_p.add_argument("path", type=Path, help="AI app folder or file to inspect")
+    au_p.add_argument("--config", type=Path, default=None, help="Provider config JSON (default: ~/.suicune/provider.json if present)")
+    au_p.add_argument("--provider", choices=sorted(SUPPORTED_PROVIDERS), default=None)
+    au_p.add_argument("--url", default="")
+    au_p.add_argument("--model", default="")
+    au_p.add_argument("--api-key-env", default="")
+    au_p.add_argument("--aws-region", default="")
+    au_p.add_argument("--allow-host", action="append", default=None)
+    au_p.add_argument("--allow-private", action="store_true")
+    au_p.add_argument("--target-url", default=None, help="Optional live endpoint URL to also scan")
+    au_p.add_argument("--target-mode", default=None, help="Optional live target mode override")
+    au_p.add_argument("--trace-file", type=Path, default=None, help="Optional JSONL agent trace file to replay")
+    au_p.add_argument("--no-llm", action="store_true", help="Skip LLM advisory summary (100% offline)")
+    au_p.add_argument("--max-requests", type=int, default=6)
+    au_p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
+    au_p.add_argument("--out-dir", type=Path, default=Path("suicune_out/auto"))
+
     # verify
     vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
     vf.add_argument("--generate", action="store_true")
@@ -377,6 +432,107 @@ def main(argv: list[str] | None = None) -> int:
             if not args.install:
                 return 0
             return execute_setup_plan(plan, yes=args.yes, json_mode=(args.format == "json"))
+
+        if cmd == "config":
+            cpath = args.config or default_provider_config_path()
+            if args.action == "init":
+                if not args.provider:
+                    print("CONFIG ERROR: --provider required for config init", file=sys.stderr)
+                    return 2
+                doc = build_provider_config(
+                    provider=args.provider,
+                    url=args.url,
+                    model=args.model,
+                    api_key_env=args.api_key_env,
+                    aws_region=args.aws_region,
+                    allow_hosts=args.allow_host,
+                    allow_private=args.allow_private,
+                    http_body_template=args.http_body_template,
+                    http_response_path=args.http_response_path,
+                    http_auth_header=args.http_auth_header,
+                    model_dir=args.model_dir,
+                )
+                save_provider_config(cpath, doc)
+                st = provider_status(doc)
+                if args.format == "json":
+                    print(json.dumps({"saved": str(cpath), **st}, indent=2))
+                else:
+                    print(f"Saved provider config -> {cpath}")
+                    print(f"  provider={st['provider']} model={st['model']} api_key_env={st['api_key_env'] or 'none'} ({st['api_key_status']})")
+                return 0
+            if args.action == "clear":
+                removed = clear_provider_config(cpath)
+                print(f"{'Removed' if removed else 'No config found at'} {cpath}")
+                return 0
+            doc = load_provider_config(cpath)
+            st = provider_status(doc)
+            if args.format == "json":
+                print(json.dumps({"path": str(cpath), **st}, indent=2))
+            else:
+                print(f"Provider config: {cpath}")
+                print(f"  provider={st['provider']} url={st['url'] or 'none'} model={st['model'] or 'none'}")
+                print(f"  api_key_env={st['api_key_env'] or 'none'} ({st['api_key_status']}) allow_hosts={st['allow_hosts']}")
+            return 0
+
+        if cmd == "scan-code":
+            try:
+                summary, findings, discovery = scan_code(
+                    args.path, out_dir=args.out_dir, max_files=args.max_files
+                )
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+            if args.format == "json":
+                print(json.dumps(summary, indent=2))
+            else:
+                c = summary["counts"]
+                print(
+                    f"Code scan complete: score={summary['posture_score']} grade={summary['grade']} "
+                    f"files={discovery['files_scanned']} PASS={c['PASS']} FAIL={c['FAIL']} "
+                    f"sdks={','.join(discovery['detected_sdks']) or 'none'} out_dir={args.out_dir}"
+                )
+            thresh = _SEV_RANK[args.fail_on]
+            return 1 if any(r["status"] == "FAIL" and _SEV_RANK.get(r["severity"], 0) >= thresh for r in findings) else 0
+
+        if cmd == "auto":
+            prov_cfg = None
+            if not args.no_llm:
+                if args.provider:
+                    prov_cfg = build_provider_config(
+                        provider=args.provider,
+                        url=args.url,
+                        model=args.model,
+                        api_key_env=args.api_key_env,
+                        aws_region=args.aws_region,
+                        allow_hosts=args.allow_host,
+                        allow_private=args.allow_private,
+                    )
+                else:
+                    cpath = args.config or default_provider_config_path()
+                    if cpath.is_file():
+                        prov_cfg = load_provider_config(cpath)
+            auto_res = run_auto_workflow(
+                base_dir=BASE_DIR,
+                target_path=args.path,
+                out_dir=args.out_dir,
+                provider_cfg=prov_cfg,
+                target_url=args.target_url,
+                target_mode=args.target_mode,
+                trace_file=args.trace_file,
+                max_requests=args.max_requests,
+                use_llm=not args.no_llm,
+            )
+            cs = auto_res["code_scan"]
+            print(
+                f"Auto scan complete: score={cs['posture_score']} grade={cs['grade']} "
+                f"llm_used={auto_res['llm_used']} out_dir={args.out_dir}"
+            )
+            thresh = _SEV_RANK[args.fail_on]
+            code_findings = [
+                json.loads(ln)
+                for ln in (args.out_dir / "code_scan" / "results.jsonl").read_text(encoding="utf-8-sig").splitlines()
+                if ln.strip()
+            ]
+            return 1 if any(r["status"] == "FAIL" and _SEV_RANK.get(r["severity"], 0) >= thresh for r in code_findings) else 0
 
         if cmd == "verify":
             if args.generate:
