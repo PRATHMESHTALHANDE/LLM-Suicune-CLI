@@ -33,11 +33,14 @@ REAL_COMMANDS = frozenset(
 _SUICUNE_CMD_RE = re.compile(r"\bsuicune\s+([a-z][a-z0-9-]*)")
 
 
+_IGNORE_CMD_WORDS = frozenset({"command", "cli", "tool", "report", "dashboard", "security"})
+
+
 def _flag_unknown_cli_commands(text: str) -> list[str]:
     """Detect hallucinated `suicune <subcommand>` references in advisory LLM text."""
     seen: list[str] = []
     for cmd in _SUICUNE_CMD_RE.findall((text or "").lower()):
-        if cmd not in REAL_COMMANDS and cmd not in seen:
+        if cmd not in REAL_COMMANDS and cmd not in _IGNORE_CMD_WORDS and cmd not in seen:
             seen.append(cmd)
     return seen
 

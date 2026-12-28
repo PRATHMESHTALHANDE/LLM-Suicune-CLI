@@ -224,13 +224,23 @@ def render_dashboard_html(
         for cat, b in sorted((summary.get("category_breakdown") or {}).items())
     )
 
+    _st_rank = {"FAIL": 0, "UNCERTAIN": 1, "ERROR": 2, "SKIPPED": 3, "PASS": 4}
+    _sv_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    ordered_findings = sorted(
+        findings,
+        key=lambda r: (
+            _st_rank.get(str(r.get("status", "")).upper(), 5),
+            _sv_rank.get(str(r.get("severity", "")).lower(), 4),
+            str(r.get("probe_id", "")),
+        ),
+    )
     finding_rows = "".join(
         f'<tr><td><code>{_esc(f.get("probe_id"))}</code></td>'
         f'<td><code>{_esc(f.get("detector_id"))}</code></td>'
         f'<td>{_esc(f.get("severity"))}</td>'
         f'<td>{_esc(f.get("status"))}</td>'
         f'<td>{_esc(f.get("evidence_hmac"))}</td></tr>'
-        for f in findings[:200]
+        for f in ordered_findings[:200]
     )
 
     rem_html = "".join(
