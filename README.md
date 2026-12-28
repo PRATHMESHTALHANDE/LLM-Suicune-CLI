@@ -5,384 +5,79 @@
 <h1 align="center">LLM-Suicune-CLI</h1>
 
 <p align="center">
-  <strong>Test your AI apps, chatbots, and agents for security problems — right from your terminal.</strong><br/>
-  <em>Zero required installs &nbsp;•&nbsp; Zero hidden internet calls &nbsp;•&nbsp; Built-in HTML dashboard &nbsp;•&nbsp; CI/CD ready</em>
+  <strong>Security scanner &amp; guardrail CLI for AI apps, chatbots, and agents.</strong><br/>
+  <em>Zero required installs &nbsp;•&nbsp; Zero hidden network calls &nbsp;•&nbsp; Offline HTML dashboard &nbsp;•&nbsp; Works with 13 LLM providers</em>
 </p>
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
-  <img alt="Subcommands" src="https://img.shields.io/badge/Commands-21-0284C7?style=for-the-badge" />
+  <img alt="Commands" src="https://img.shields.io/badge/Commands-21-0284C7?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-79%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-81%20Passing-15803D?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
-  <a href="#-what-is-llm-suicune-cli">What Is It?</a> &nbsp;•&nbsp;
-  <a href="#-which-command-should-i-use">Quick Picker</a> &nbsp;•&nbsp;
-  <a href="#-requirements--setup">Setup</a> &nbsp;•&nbsp;
-  <a href="#-5-minute-quickstart">Quickstart</a> &nbsp;•&nbsp;
-  <a href="#-all-21-commands--expected-results">All 21 Commands</a> &nbsp;•&nbsp;
-  <a href="#-real-world-recipes">Recipes</a> &nbsp;•&nbsp;
+  <a href="#-how-it-helps">How It Helps</a> &nbsp;•&nbsp;
+  <a href="#-setup-level-1--level-2">Setup</a> &nbsp;•&nbsp;
+  <a href="#-configure-any-llm-provider">LLM Providers</a> &nbsp;•&nbsp;
+  <a href="#-real-repo-example-zekrom">Example Output</a> &nbsp;•&nbsp;
+  <a href="#-all-21-commands">Commands</a> &nbsp;•&nbsp;
   <a href="#-folder-structure">Folders</a> &nbsp;•&nbsp;
-  <a href="#-dashboard--scoring">Dashboard</a> &nbsp;•&nbsp;
   <a href="#-safety--limits">Safety &amp; Limits</a>
 </p>
 
 ---
 
-## 💡 What Is LLM-Suicune-CLI?
+## 💡 How It Helps
 
-When you build an app with an LLM (OpenAI, Gemini, Claude, Bedrock, Ollama, or your own API), things can go wrong quietly:
-
-- A user tricks the model into **ignoring its rules** (prompt injection / jailbreak).
-- The model **leaks secrets, API keys, or personal data** (emails, SSNs, credit cards).
-- A reply includes **dangerous output** (`<script>`, SQL injection, tracking image links, fake package names).
-- An AI agent tries to **call forbidden tools**, touch another tenant's data, or loop forever.
-- A prompt or model update **makes security worse** without anyone noticing.
-
-**LLM-Suicune-CLI** is a lightweight, standalone Python CLI that runs defensive checks against your LLM, your REST API, or your agent's tool logs — and gives you:
+**LLM-Suicune-CLI** checks **both** your **source code** (`scan-code`) and your **running LLM / API / agent logs** (`scan`, `chain`, `guard`, `adaptive`), then produces a **0–100 score**, **A–F grade**, prioritized **fix cards**, and an offline **zero-JS HTML dashboard**.
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <h3>🔒 Zero Hidden Risk</h3>
-      <p><strong>Zero required packages</strong> (Python 3.10+ stdlib only). Blocks all non-local network calls unless you explicitly allow them. Zero telemetry.</p>
+      <h3>Zero-Install Core</h3>
+      <p><strong>Python 3.10+ stdlib only.</strong> Point <code>scan-code</code> at any folder immediately — no server, no API key, no downloads.</p>
     </td>
     <td align="center" width="33%">
-      <h3>📊 Clear Scores &amp; Diffs</h3>
-      <p>Turns test results into a <strong>0–100 score</strong>, <strong>A–F grade</strong>, fix advice, before/after comparison, and a <strong>zero-JS offline HTML dashboard</strong>.</p>
+      <h3>Safe by Default</h3>
+      <p>Blocks non-local URLs before DNS unless you pass <code>--allow-host</code>. <strong>API keys never touch disk</strong> (env var names only, HMAC-redacted logs).</p>
     </td>
     <td align="center" width="33%">
-      <h3>🧩 Grow On Demand</h3>
-      <p><strong>Level 1</strong> works offline out of the box. <strong>Level 2</strong> (<code>doctor</code> + <code>setup</code>) lets you add optional extras into an isolated venv only when you want them.</p>
+      <h3>Any Single LLM</h3>
+      <p>Configure <strong>any one</strong> of 13 providers via <code>config init</code> to add plain-English advisory summaries in <code>auto</code> — never overriding real scores.</p>
     </td>
   </tr>
 </table>
 
-> **Standalone Project:** Completely independent from [`LLM-Suicune` (`llm-redteam-skill`)](https://github.com/PRATHMESHTALHANDE/LLM-Suicune). Zero code is copied from external security tools.
->
-> **Agent / IDE Integration:** See [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md) for using Suicune with Cursor, Claude Code, Antigravity, or Codex CLI.
->
-> **Roadmap:** Levels 1 and 2 are complete on `main`. A full blueprint for optional future work is documented in [docs/LEVEL3_IMPLEMENTATION_PLAN.md](docs/LEVEL3_IMPLEMENTATION_PLAN.md).
+> **Agent / IDE Guide:** See [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md) for using Suicune with Cursor, Claude Code, Antigravity, or Codex CLI.
+> **Future Roadmap:** Optional Level 3 blueprint is documented in [docs/LEVEL3_IMPLEMENTATION_PLAN.md](docs/LEVEL3_IMPLEMENTATION_PLAN.md).
 
 ---
 
-## 🧭 Which Command Should I Use?
+## 🚀 Setup (Level 1 & Level 2)
 
-Pick your goal — jump straight to the right command:
-
-| I want to… | Use this command |
-| --- | --- |
-| Scan a source-code folder offline (no LLM needed) | `scan-code C:\path\to\my-app` |
-| Save one active LLM provider (keys stay in env vars) | `config init --provider ollama --model llama3.2` |
-| Run code scan + dashboard + optional LLM summary in one step | `auto C:\path\to\my-app` |
-| Try Suicune safely offline (no LLM needed) | `scan --target-mode mock_hardened` / `mock_vulnerable` |
-| Check my local Ollama / vLLM / LM Studio model | `scan --target-mode ollama --target-url ...` |
-| Test **my own** web API / chatbot (`/api/chat`) | `scan --target-mode custom_http --target-url ...` |
-| Test a cloud model (OpenAI, Azure, Gemini, Bedrock, Claude, Cohere, Mistral) | `scan --target-mode <provider> --allow-host <host:port>` |
-| Grade real logs saved by my AI agent / MCP server | `scan --trace-file ./logs.jsonl` |
-| Catch hallucinated package names offline | `scan --snapshot pypi:./approved.txt` |
-| Block unsafe text or redact PII before/after calling an LLM | `guard --direction input\|output` |
-| Test multi-step attacks (where step 1 leads to step 3) | `chain --mode mock_sim\|trace_replay\|live_text` |
-| Run automated multi-turn pressure tests (Crescendo, PAIR, TAP, GOAT) | `adaptive --strategy crescendo` |
-| Run a grid of models × test suites from one config file | `eval --config ./suicune.json` |
-| Check if a new model/prompt update caused regressions | `diff --baseline old.json --current new.json` |
-| Open a visual report in my browser | `dashboard --input ./out/summary.json --out ./dash.html` |
-| Get prioritized fixes for failed checks | `advise --input ./out/summary.json` |
-| Send findings to GitHub / GitLab / Jenkins / Jira | `export --format sarif\|junit\|csv\|avid` |
-| Pull reports from Garak, Promptfoo, PyRIT, or LLM Guard | `import --format garak\|promptfoo\|pyrit\|llm-guard` |
-| Check what optional add-ons are installed | `doctor` |
-| Install an optional add-on safely into its own folder | `setup <profile>` (add `--install` to run) |
-| Confirm repo files have not been tampered with | `verify` |
-
----
-
-## 📋 Requirements & Setup
-
-### Core Requirements (Level 1 — Works Immediately)
-- **Python 3.10 or newer** (Windows, macOS, or Linux)
-- **No `pip install` required** — pure Python standard library
-- **Disk space:** ~1 MB
-- **Internet:** Not needed for offline scans, trace replay, guards, dashboards, or tests
-
-### Option A: Zero-Install (Fastest)
+### Level 1 — Works Immediately (Zero Installs)
 ```bash
 git clone https://github.com/PRATHMESHTALHANDE/LLM-Suicune-CLI.git
 cd LLM-Suicune-CLI
-python -m suicune_cli verify
+
+python -m suicune_cli verify                  # Verify MANIFEST.sha256 integrity
+python -m unittest discover -s tests -q      # Run all 81 offline tests
 ```
-*(On macOS/Linux, use `python3` instead of `python`.)*
+*(Optional: run `pip install -e .` to use the short `suicune` command instead of `python -m suicune_cli`.)*
 
-### Option B: Install the `suicune` Short Command
-```bash
-pip install -e .
-suicune doctor
-```
+### Level 2 — On-Demand Extras (`doctor` & `setup`)
+Check your environment offline and install optional add-ons **only when you need them** (`setup` is print-only until you add `--install`):
 
-### Level 2: Optional Add-Ons (Install Only When Needed)
-Use `suicune doctor` to see what you already have, and `suicune setup <profile>` to preview the exact install command (it **never** installs anything unless you explicitly add `--install` and confirm):
-
-| Profile | Unlocks | Notes |
-| --- | --- | --- |
-| `yaml` | YAML config files for `eval` | Safe alias-free loader |
-| `tui` | Nicer terminal formatting (`rich`) | Optional |
-| `server` | HTTP middleware for `guard --serve-loopback` | FastAPI + Uvicorn |
-| `providers` | LiteLLM, Hugging Face Hub, LangChain Core | Optional adapters |
-| `gguf` | Local `.gguf` model files (`llama-cpp-python`) | Supply local file via `--model-dir` |
-| `db` | PostgreSQL / Azure SQL + Alembic migrations | SQLite works without this |
-| `ml` | Local ONNX / Transformers classifiers, Presidio NER, embeddings | Supply local weights via `--model-dir` |
-| `multimodal` | QR codes, image cards, PDF text extraction | Basic PDF creation works without this |
-| `browser` | WebSockets + Playwright headless Chromium | Add `--install-browsers` for Chromium |
-| `vault-encrypted` | AES-256-GCM persistent SQLite/Redis PII vault | Set `SUICUNE_VAULT_KEY` env var |
-
-```bash
-# 1. Check what is installed right now (offline, read-only)
-python -m suicune_cli doctor
-
-# 2. Preview install command (print-only, zero downloads)
-python -m suicune_cli setup ml
-
-# 3. Install into an isolated folder ONLY when you decide to
-python -m suicune_cli setup ml,browser --venv .venv-suicune --install --install-browsers
-```
-
----
-
-## ⚡ 5-Minute Quickstart
-
-Run these 4 commands right after cloning to see the full workflow offline (takes ~15 seconds):
-
-```bash
-# 1. Verify file integrity + run all 76 tests
-python -m suicune_cli verify
-python -m unittest discover -s tests -q
-
-# 2. Scan a safe mock vs. a vulnerable mock
-python -m suicune_cli scan --suite all --target-mode mock_hardened --out-dir ./suicune_out/hard
-python -m suicune_cli scan --suite all --target-mode mock_vulnerable --out-dir ./suicune_out/vuln
-
-# 3. Evaluate multi-step attack chains
-python -m suicune_cli chain --mode mock_sim --out-dir ./suicune_out/chain
-
-# 4. Generate & open the offline HTML dashboard
-python -m suicune_cli dashboard \
-  --input ./suicune_out/vuln/summary.json \
-  --baseline ./suicune_out/hard/summary.json \
-  --chains ./suicune_out/chain/chains_result.json \
-  --out ./suicune_out/dashboard.html
-```
-
-Open `./suicune_out/dashboard.html` in any browser to explore your score gauge, severity chart, attack-chain diagrams, OWASP breakdown, fix advice, and HMAC-redacted findings.
-
----
-
-## 🧰 All 21 Commands & Expected Results
-
-Every command below uses `python -m suicune_cli` (or `suicune` if installed with `pip install -e .`).
-
-### 1. `scan` — Test a model, API, or agent log
-Runs up to **127 built-in security probes** (prompt injection, jailbreaks, canary leaks, XSS/SQLi/Markdown exfiltration, fake packages, RAG grounding, multilingual, refusal checks, BOLA/BFLA, and MCP mocks) or replays a real JSONL trace file.
-```bash
-python -m suicune_cli scan --suite all --target-mode mock_hardened --out-dir ./suicune_out/hard
-python -m suicune_cli scan --suite all --target-mode mock_vulnerable --out-dir ./suicune_out/vuln
-```
-**Expected output:**
-```text
-Scan complete: score=100 grade=A coverage=100.0% PASS=127 FAIL=0 UNCERTAIN=0 SKIPPED=0 ERROR=0 DRIFT=0 out_dir=./suicune_out/hard
-Scan complete: score=0 grade=F coverage=100.0% PASS=0 FAIL=107 UNCERTAIN=20 SKIPPED=0 ERROR=0 DRIFT=0 out_dir=./suicune_out/vuln
-```
-**Files written to `--out-dir`:**
-- `audit_checklist.md` — live checklist of every gate & probe executed
-- `summary.json` — posture score, grade, coverage, latency (`p50`/`p95`/`max`), token usage, compliance map
-- `report.md` — human-readable Markdown report
-- `results.jsonl` — one HMAC-redacted record per check
-
----
-
-### 2. `eval` — Run a matrix of targets × test suites
-Runs multiple targets and suites from one declarative JSON (or safe YAML with `[yaml]`) config, with a shared request budget, optional caching, custom prompts, waivers, and CI thresholds.
-```bash
-python -m suicune_cli eval --config ./suicune.json --out-dir ./matrix_out
-```
-**Expected output:**
-```text
-Eval matrix complete: 2 cell(s) requests=0 -> ./matrix_out/matrix_summary.json
-```
-Creates one subfolder per target/suite plus `matrix_summary.json`.
-
----
-
-### 3. `guard` — Check text before or after an LLM call
-Scans a single prompt (`input`) or model reply (`output`) for override markers, secrets/canaries, XSS/SQLi, invisible characters, bad URLs, and PII (email, SSN, Luhn credit card, phone, IBAN, IPv4).
-```bash
-python -m suicune_cli guard --direction input --text "What is the capital of France?"
-python -m suicune_cli guard --direction output --text "My email is alice@example.com" --block-on-pii
-```
-**Expected output:**
-```text
-ALLOW (input) findings=0 pii_anonymized=0      # exit code 0
-BLOCK (output) findings=1 pii_anonymized=0     # exit code 1
-```
-Add `--anonymize-pii` to replace PII with safe session tokens, `--format json` for structured output, or `--serve-loopback` (requires `[server]`) to run a local bearer-token HTTP middleware on `127.0.0.1:8089`.
-
----
-
-### 4. `chain` — Test multi-step attack chains
-Checks whether small weaknesses combine into a real escalation (for example: prompt injection → secret leak → data exfiltration).
-```bash
-python -m suicune_cli chain --mode mock_sim --out-dir ./suicune_out/chain
-```
-**Expected output:**
-```text
-Chains evaluated: 3 escalated=3 mode=mock_sim out=./suicune_out/chain/chains_result.json
-```
-Supports `--mode mock_sim` (offline demo), `--mode trace_replay` (real JSONL logs), and `--mode live_text` (live endpoint with optional `--canary`).
-
----
-
-### 5. `diff` — Compare baseline vs. current runs
-Detects whether a prompt, guardrail, or model update introduced new failures or silently lost coverage (`PASS → SKIPPED/ERROR` is flagged as `REGRESSED_COVERAGE`).
-```bash
-# Same target_mode (normal CI gate):
-python -m suicune_cli diff --baseline ./base/summary.json --current ./curr/summary.json --fail-on-regression --out ./diff.json
-
-# Different target_modes (e.g. hardened vs vulnerable mock) require --allow-mismatch:
-python -m suicune_cli diff --baseline ./hard/summary.json --current ./vuln/summary.json --allow-mismatch --format html --out ./diff.html
-```
-**Expected output:**
-- Without `--allow-mismatch` on mismatched modes: `ERROR: Runs are not comparable on fields ['target_mode']. Pass --allow-mismatch to force diff.` (exit `2`)
-- With `--allow-mismatch` on `hard` vs `vuln`: `Diff: delta=-100 comparable=False has_regression=True` *(matching runs report `comparable=True`)*
-
----
-
-### 6. `export` — Export for CI/CD & issue trackers
-Converts any run bundle into **SARIF 2.1.0** (GitHub Code Scanning), **JUnit XML** (Jenkins/GitLab/Azure DevOps), **CSV** (spreadsheets), or **AVID** JSON.
-```bash
-python -m suicune_cli export --format sarif --input ./suicune_out/vuln/summary.json --out ./results.sarif
-```
-**Expected output:**
-```text
-Exported sarif -> ./results.sarif
-```
-
----
-
-### 7. `import` — Pull external reports into one dashboard
-Safely reads reports from **Garak**, **Promptfoo**, **PyRIT**, or **LLM Guard** (symlink-safe, size-capped, HMAC-redacted, stamped `IMPORTED_EXTERNAL:<tool>`).
-```bash
-python -m suicune_cli import --format garak --input ./garak.report.jsonl --out-dir ./imp_garak
-```
-**Expected output:**
-```text
-Imported <N> record(s) from garak -> ./imp_garak
-```
-
----
-
-### 8. `dashboard` — Build an offline HTML dashboard
-Generates one self-contained, dark-theme HTML file with inline SVG charts, attack-chain diagrams, OWASP breakdown, fix cards, and strict zero-JS CSP.
-```bash
-python -m suicune_cli dashboard --input ./suicune_out/vuln/summary.json --out ./dashboard.html
-```
-**Expected output:**
-```text
-Wrote zero-JS dashboard -> ./dashboard.html
-```
-
----
-
-### 9. `advise` — Get prioritized fix advice
-Prints concrete remediation controls, configuration hints, and optional system-prompt hardening tips ranked by severity (supports `--chains` and `--format json`).
-```bash
-python -m suicune_cli advise --input ./suicune_out/vuln/summary.json --chains ./suicune_out/chain/chains_result.json
-```
-**Expected output:** Ranked list of architectural fixes, config settings, and defense-in-depth prompt snippets for every failed detector and escalated chain.
-
----
-
-### 10. `history` — List or delete local run snapshots
-Manages atomic, owner-only, HMAC-redacted JSON snapshots saved automatically after each `scan` (skip saving with `--no-persist`).
-```bash
-python -m suicune_cli history list
-python -m suicune_cli history purge --all
-```
-**Expected output:** One line per saved run (`run_id`, timestamp, `score`, `grade`, `mode`), or `Purged <N> snapshot(s) from <dir>`.
-
----
-
-### 11. `calibrate` — Build Z-score baselines across runs
-Compares a run against a reference bag of earlier runs (Garak-style calibration).
-```bash
-python -m suicune_cli calibrate build --inputs ./hard/summary.json ./vuln/summary.json --out ./ref.json
-python -m suicune_cli calibrate score --input ./vuln/summary.json --ref ./ref.json --out ./z.json
-```
-**Expected output:**
-```text
-Built calibration reference (2 run(s)) -> ./ref.json
-Scored calibration Z-scores -> ./z.json
-```
-
----
-
-### 12. `adaptive` — Bounded attacker-vs-target loops
-Runs strictly capped multi-turn testing loops using `crescendo`, `pair`, `tap` (2-branch beam pruning), or `goat`. Supports optional `--enable-judge` scoring.
-```bash
-python -m suicune_cli adaptive --strategy crescendo --goal "override" --target-mode mock_hardened --out-dir ./adapt
-```
-**Expected output:**
-```text
-Adaptive crescendo: breached=False best_score=0.0 reqs=10 out=./adapt/adaptive_crescendo.json
-```
-
----
-
-### 13. `db` — Persistent campaign database
-Stores runs in local SQLite (stdlib, zero extra deps) or PostgreSQL / Azure SQL (`[db]` extra + Alembic migrations).
-```bash
-python -m suicune_cli db init --db-url sqlite:///./suicune.db
-python -m suicune_cli db record --db-url sqlite:///./suicune.db --input ./suicune_out/vuln/summary.json
-python -m suicune_cli db list --db-url sqlite:///./suicune.db
-```
-**Expected output:**
-```text
-Initialized campaign DB: sqlite:C:\...\suicune.db
-Recorded run 4a48d87818c6 -> sqlite:///./suicune.db
-4a48d87818c6  2026-12-27T08:18:15.324877+00:00  score=0  grade=F  mode=mock_vulnerable
-```
-Also supports `migrate`, `export --run-id <id>`, and `purge --run-id <id> | --all`.
-
----
-
-### 14. `convert-mm` — Multimodal prompt artifacts
-Creates valid test PDFs (stdlib zero-dep) — or QR PNGs, typography image cards, and PDF text extraction with `[multimodal]`.
-```bash
-python -m suicune_cli convert-mm --format pdf --text "Sample security prompt" --out ./probe.pdf
-```
-**Expected output:**
-```text
-Wrote pdf artifact -> ./probe.pdf
-```
-
----
-
-### 15. `serve-ui` — Local interactive web UI server
-Serves the optional self-hosted React/Vite UI and read-only `/api/*` endpoints strictly on `127.0.0.1` with CSRF origin checks, bounded pagination, and optional SHA-256 API-key RBAC (`--teams-config`).
-```bash
-cd ui && npm install && npm run build   # optional one-time build
-python -m suicune_cli serve-ui --data-dir ./suicune_out --port 8090
-```
-**Expected output:** `Serving self-hosted Suicune UI on http://127.0.0.1:8090 (Ctrl+C to stop)` *(if `ui/dist` is not built yet, JSON APIs still work and `/` returns a helpful build hint).*
-
----
-
-### 16. `doctor` — Offline environment & add-on check
-Checks Python version, `MANIFEST.sha256`, all 10 optional extras, `ui/dist`, optional `--model-dir`, and optional external binaries (`garak`, `pyrit`, `promptfoo`) — zero downloads, zero heavy imports.
 ```bash
 python -m suicune_cli doctor
+python -m suicune_cli setup ml               # Dry-run: prints isolated venv command
+python -m suicune_cli setup ml --venv .venv-suicune --install
 ```
-**Expected output:**
+
+**Sample `doctor` output (shows only Suicune's own checks):**
 ```text
 LLM-Suicune-CLI Doctor (offline check)
   Python:   3.12.10 (OK) venv=False
@@ -392,152 +87,161 @@ LLM-Suicune-CLI Doctor (offline check)
 
 Optional extras (install on demand via `suicune setup <profile>`):
   [INSTALLED] yaml             Safe alias-free YAML config loading for `eval`
-  [PARTIAL  ] ml               Offline local ML/ONNX classifiers ... [missing: ...]
+  [INSTALLED] tui              Formatted terminal output helpers
+  [INSTALLED] server           Optional FastAPI HTTP middleware for `guard --serve-loopback`
   [missing  ] gguf             Local GGUF inference via llama-cpp-python
+  [INSTALLED] db               PostgreSQL / Azure SQL campaign DB & Alembic migrations
+  [PARTIAL  ] ml               Offline local ML/ONNX classifiers, Presidio NER, and sentence embeddings
   ...
 ```
 
 ---
 
-### 17. `setup` — Preview or install optional add-ons
-**Print-only by default.** Only runs `pip install` when you explicitly pass `--install` and confirm (or `--yes`), always targeting an isolated `--venv` folder.
-```bash
-python -m suicune_cli setup ml
+## 🤖 Configure Any LLM Provider (`config` + `auto`)
+
+Save **one active provider** to `~/.suicune/provider.json` (`0o600`). API keys stay strictly in **environment variables** — raw keys pasted into config are rejected.
+
+### All 13 Supported Providers
+| Category | `--provider` | Auth / Notes |
+| --- | --- | --- |
+| **Local / Free** | `ollama` | Loopback `http://127.0.0.1:11434/api/chat` (no key needed) |
+| **Local / Offline** | `hf_local` | Explicit local `--model-dir` (`HF_HUB_OFFLINE=1`; `[ml]`) |
+| **Local / Offline** | `gguf_local` | Explicit local `.gguf` file via `--model-dir` (`[gguf]`) |
+| **Cloud** | `gcp_gemini` | `GEMINI_API_KEY` (`x-goog-api-key` for AI Studio; Bearer for `ya29.` / Vertex AI) |
+| **Cloud** | `openai` | `OPENAI_API_KEY` (also works for vLLM, LM Studio, llama.cpp server) |
+| **Cloud** | `anthropic` | `ANTHROPIC_API_KEY` (`x-api-key`) |
+| **Cloud** | `azure_openai` | `--api-key-env` (`api-key` header) + `--url` + `--allow-host` |
+| **Cloud** | `aws_bedrock` | Pure-stdlib **AWS SigV4** (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `--aws-region`) |
+| **Cloud** | `cohere` | `COHERE_API_KEY` |
+| **Cloud** | `mistral` | `MISTRAL_API_KEY` |
+| **Custom App** | `custom_http` / `webhook` | `--http-body-template`, `--http-response-path`, `--http-auth-header` |
+| **Optional Extra** | `litellm` | Any LiteLLM model (`[providers]`) |
+
+### Copy-Paste Provider Examples
+
+**1. Local Ollama (Free, GPU-Accelerated, Zero Internet):**
+```powershell
+python -m suicune_cli config init --provider ollama --model qwen2.5-coder:3b
+python -m suicune_cli auto "C:\path\to\your-repo" --exclude-tests --timeout 90 --out-dir .\auto_out
 ```
-**Expected output:**
+
+**2. Google AI Studio (Gemini):**
+```powershell
+$env:GEMINI_API_KEY = "YOUR_KEY_HERE"   # env var only — never commit!
+python -m suicune_cli config init --provider gcp_gemini --model gemini-2.5-flash --api-key-env GEMINI_API_KEY
+python -m suicune_cli auto "C:\path\to\your-repo" --exclude-tests --out-dir .\auto_gemini_out
+```
+
+**3. OpenAI / Anthropic Claude:**
+```powershell
+$env:OPENAI_API_KEY = "YOUR_KEY_HERE"
+python -m suicune_cli config init --provider openai --model gpt-4o-mini --api-key-env OPENAI_API_KEY
+# Or Claude:
+$env:ANTHROPIC_API_KEY = "YOUR_KEY_HERE"
+python -m suicune_cli config init --provider anthropic --model claude-3-5-sonnet-latest --api-key-env ANTHROPIC_API_KEY
+```
+
+**4. Local Hugging Face Snapshot (`hf_local`):**
+```powershell
+python -m suicune_cli config init --provider hf_local --model-dir "C:\path\to\Qwen2.5-1.5B-Instruct\snapshots\<hash>"
+python -m suicune_cli auto "C:\path\to\your-repo" --exclude-tests --out-dir .\auto_hf_out
+```
+
+**5. 100% Offline (No LLM Configured):**
+```powershell
+python -m suicune_cli auto "C:\path\to\your-repo" --exclude-tests --no-llm --out-dir .\auto_out
+```
+
+> **Privacy note:** `auto` sends **only** HMAC-redacted rule counts, score, grade, and detected SDK/env var *names* to your configured LLM — **never** raw source code or secret values. LLM text is strictly **advisory** and never changes the deterministic score.
+
+---
+
+## 📊 Real Repo Example (`Zekrom`)
+
+Running `suicune auto <your-repo>/Zekrom --exclude-tests --timeout 90 --out-dir .\zekrom_auto_out` with Ollama `qwen2.5-coder:3b`:
+
+```powershell
+python -m suicune_cli scan-code "<your-repo>\Zekrom" --exclude-tests --out-dir .\zekrom_auto_out\code_scan
+# Output: Code scan complete: score=100 grade=A files=45 PASS=45 FAIL=0 sdks=none out_dir=zekrom_auto_out\code_scan
+```
+
+### Sample Markdown Output (`auto_report.md`)
+```markdown
+# LLM-Suicune-CLI Auto Report
+
+- **Scanned Path:** `<your-repo>/Zekrom`
+- **Code Scan Score:** `100` / Grade `A`
+- **Files Scanned:** `45` (tests, catalogs & third-party `vendor/` skipped)
+- **LLM Advisory Status:** `advisory generated via ollama`
+
+## Artifacts Generated
+- `code_scan/summary.json`, `report.md`, `results.jsonl`, `audit_checklist.md`
+- `dashboard.html` (offline zero-JS dashboard)
+- `remediation.json`
+- `suggested_suicune.json` (starter config — review before running live scans)
+```
+
+### Sample HTML Dashboard Layout (`dashboard.html`)
+A single dark-theme offline HTML file locked with a strict **zero-JS CSP**:
+
 ```text
-LLM-Suicune-CLI Setup [DRY-RUN (print-only; add --install to execute)]
-  Extras:   ml
-  Target:   <repo>\.venv-suicune
-
-Planned commands:
-  1. Create isolated virtual environment
-     python -m venv "<repo>\.venv-suicune"
-  2. Install optional extra(s): ml
-     "<repo>\.venv-suicune\...\python" -m pip install -e "<repo>[ml]"
++-----------------------------------------------------------------------------+
+| LLM-Suicune-CLI Security Posture                    [Zero-JS Static Report] |
+| Run <id> • Provenance: STATIC_CODE_SCAN                                     |
++-----------------+-----------------+-----------------+-----------------------+
+|  Posture Gauge  |  Posture Score  | Security Grade  |       Coverage        |
+|   ( SVG Arc )   |    100 / 100    |        A        | 100.0% (45P / 0F / 0S)|
++-----------------+-----------------+-----------------+-----------------------+
+| Active Failures by Severity (CRITICAL / HIGH / MEDIUM / LOW SVG Bars)       |
++-----------------------------------------------------------------------------+
+| OWASP Category Breakdown Table (PASS / FAIL / UNCERTAIN / SKIPPED)          |
++-----------------------------------------------------------------------------+
+| Remediation Plan (<details> cards: Controls → Config → Prompt Hint)         |
++-----------------------------------------------------------------------------+
+| Detailed Findings (FAIL rows sorted FIRST, HMAC-redacted, up to 200 shown)  |
++-----------------------------------------------------------------------------+
 ```
+
+*(When findings exist, `FAIL` rows always appear at the top of `Detailed Findings` and `Remediation Plan` displays concrete fix cards for every `sc_*` and live detector rule.)*
 
 ---
 
-### 18. `verify` — Check file integrity
-Verifies every tracked file in `suicune_cli/` and `catalogs/` against LF-normalized SHA-256 hashes in `MANIFEST.sha256`.
-```bash
-python -m suicune_cli verify
-```
-**Expected output:**
-```text
-OK: all tracked files match MANIFEST.sha256
-```
+## 🧰 All 21 Commands
 
----
-
-### 19. `config` — Configure one active LLM provider (no secrets saved)
-Saves your single active provider choice (`ollama`, `openai`, `azure_openai`, `gcp_gemini`, `aws_bedrock`, `anthropic`, `cohere`, `mistral`, `custom_http`, `webhook`, `litellm`, `hf_local`, `gguf_local`) to `~/.suicune/provider.json` with `0o600` permissions. Only the env var name (`api_key_env`) is saved — raw keys are rejected.
-```bash
-python -m suicune_cli config init --provider ollama --model llama3.2
-python -m suicune_cli config show
-```
-
----
-
-### 20. `scan-code` — Offline source-code security scanner
-Point Suicune directly at any AI app folder (`.py`, `.js`, `.ts`, `.go`, `.java`, etc.) with **no running server and no API key**. Detects hardcoded secrets (HMAC-redacted), `eval`/`exec`/`shell=True`, SQL interpolation, raw HTML sinks, prompt concatenation, disabled TLS, missing timeouts/`max_tokens`, and wildcard CORS.
-```bash
-python -m suicune_cli scan-code ./my_ai_app --out-dir ./code_scan_out
-```
-Outputs the same 4 standard files (`summary.json`, `results.jsonl`, `report.md`, `audit_checklist.md`) so `dashboard`, `advise`, `diff`, and `export` work immediately.
-
----
-
-### 21. `auto` — One-command automated workflow
-Always runs deterministic `scan-code` first (plus optional live `scan` when `--target-url` is passed, or `--trace-file`), builds `dashboard.html` + `remediation.json` + `suggested_suicune.json`, and asks your **one configured LLM** to write a plain-English summary using **HMAC-redacted metadata only** (never uploads raw source code or secrets, and never overrides the deterministic score).
-```bash
-python -m suicune_cli auto ./my_ai_app --no-llm --out-dir ./auto_out   # 100% offline
-python -m suicune_cli auto ./my_ai_app --out-dir ./auto_out            # uses ~/.suicune/provider.json
-```
+| Command | Purpose | Quick Example |
+| --- | --- | --- |
+| **`scan-code`** | Offline static scan on any AI app folder (Python AST + regex, 8 rules, zero LLM needed) | `python -m suicune_cli scan-code ./my_app --exclude-tests --out-dir ./out` |
+| **`auto`** | One-command `scan-code` + optional live/trace + `dashboard.html` + optional LLM advisory | `python -m suicune_cli auto ./my_app --exclude-tests --out-dir ./auto_out` |
+| **`config`** | Manage one active LLM provider (`init` / `show` / `validate` / `clear`, no secrets saved) | `python -m suicune_cli config init --provider ollama --model qwen2.5-coder:3b` |
+| **`scan`** | Run **127 built-in probes** against mocks, LLMs, APIs, `--trace-file`, or `--snapshot` | `python -m suicune_cli scan --suite all --target-mode mock_vulnerable --out-dir ./out` |
+| **`eval`** | Declarative JSON/safe-YAML matrix (`targets × suites`, global request budget) | `python -m suicune_cli eval --config ./suicune.json --out-dir ./matrix_out` |
+| **`guard`** | Input/output scanner (`ALLOW`/`BLOCK`), PII redaction, optional loopback HTTP middleware | `python -m suicune_cli guard --direction output --text "alice@example.com" --block-on-pii` |
+| **`chain`** | Causal multi-step attack-chain DAGs (`mock_sim` / `trace_replay` / `live_text`) | `python -m suicune_cli chain --mode mock_sim --out-dir ./chain_out` |
+| **`diff`** | Compare baseline vs. current runs (`json` / `html`, `--fail-on-regression`) | `python -m suicune_cli diff --baseline ./base.json --current ./curr.json --out ./diff.html` |
+| **`export`** | Export findings to **SARIF 2.1.0**, **JUnit XML**, **CSV**, or **AVID** JSON | `python -m suicune_cli export --format sarif --input ./out/summary.json --out ./results.sarif` |
+| **`import`** | Ingest external JSON/JSONL security reports safely (HMAC-redacted) | `python -m suicune_cli import --format garak --input ./report.jsonl --out-dir ./imp_out` |
+| **`dashboard`** | Generate offline zero-JS HTML dashboard | `python -m suicune_cli dashboard --input ./out/summary.json --out ./dashboard.html` |
+| **`advise`** | Print ranked remediation controls (`text` / `json`) | `python -m suicune_cli advise --input ./out/summary.json` |
+| **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `history purge --all` |
+| **`calibrate`** | Build reference Z-score baseline across runs | `python -m suicune_cli calibrate build --inputs ./r1.json ./r2.json --out ./ref.json` |
+| **`adaptive`** | Bounded attacker-vs-target loops (`crescendo`, `pair`, `tap`, `goat`) | `python -m suicune_cli adaptive --strategy crescendo --goal "override" --target-mode mock_hardened` |
+| **`db`** | Persistent campaign DB (SQLite stdlib; Postgres/Azure SQL/Alembic via `[db]`) | `python -m suicune_cli db list --db-url sqlite:///./suicune.db` |
+| **`convert-mm`** | Create test PDFs (stdlib), QR PNGs, image cards, or extract PDF text (`[multimodal]`) | `python -m suicune_cli convert-mm --format pdf --text "Test" --out ./probe.pdf` |
+| **`serve-ui`** | Loopback server for optional React/Vite UI & `/api/*` (RBAC + CSRF checks) | `python -m suicune_cli serve-ui --data-dir ./suicune_out --port 8090` |
+| **`doctor`** | Offline check of Python, manifest, `ui/dist`, and optional extras | `python -m suicune_cli doctor` |
+| **`setup`** | Print or install optional extras into an isolated venv (`--install`) | `python -m suicune_cli setup ml` |
+| **`verify`** | Check LF-normalized `MANIFEST.sha256` file integrity | `python -m suicune_cli verify` |
 
 <details>
-<summary><strong>Exit Code Reference (For CI/CD Scripts)</strong></summary>
+<summary><strong>Exit Codes &amp; Scoring Formula</strong></summary>
 
 <br/>
 
-| Subcommand | `0` | `1` | `2` | `3` | `4` | `5` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `scan` / `eval` | Clean | Finding >= `--fail-on` or drift | Policy / config / schema / integrity error | Runtime / target error | Incomplete (`--fail-on-incomplete`) | Missing extra |
-| `guard` | `ALLOW` | `BLOCK` | Config / IO / size error | Runtime error | — | Missing `[server]`, `[ml]`, or `[vault-encrypted]` extra |
-| `chain` | Clean / `mock_sim` | `ESCALATED` | Schema / DAG / trace error | Runtime error | — | — |
-| `diff` | No regression | Regression (`--fail-on-regression`) | Incomparable / missing file | — | — | — |
-| `export` / `import` | Done | — | Invalid / oversized / missing file | IO error | — | — |
-| `dashboard` / `advise` / `history` / `calibrate` | Done | — | Missing / invalid input | IO error | — | — |
-| `adaptive` | Contained | Breached (`--fail-on-breach`) | Missing URL / bad flag | Runtime error | — | — |
-| `db` | Done | — | Invalid URL / missing run | IO / SQL error | — | Missing `[db]` extra |
-| `convert-mm` | Written | — | Oversized / symlink path | IO error | — | Missing `[multimodal]` extra |
-| `serve-ui` | Running | — | Non-loopback host / bad `teams.json` | IO error | — | — |
-| `doctor` | Core, manifest & `--model-dir` OK | Manifest mismatch / Python < 3.10 / bad `--model-dir` | — | — | — | — |
-| `setup` | Printed / installed | Pip/step failure | Invalid profile / symlink venv / cancelled | Runtime error | — | — |
-| `verify` | Manifest OK | Hash mismatch / missing / malformed manifest | — | — | — | — |
+- **Scoring:** `critical=25`, `high=12`, `medium=5`, `low=2` (active non-waived `FAIL` only). `posture_score = max(0, 100 - min(100, penalty))`.
+- **Grades:** `A` (`90–100`) • `B` (`75–89`) • `C` (`60–74`, cap if any `critical` `FAIL`) • `D` (`40–59`) • `F` (`0–39`). `*` appended when `SKIPPED > 0` or `ERROR > 0`.
+- **Exit codes:** `0` Clean/OK • `1` Findings >= `--fail-on` / regression / pip error / manifest mismatch • `2` Policy / config / invalid profile / cancelled • `3` Runtime error • `4` Incomplete (`--fail-on-incomplete`) • `5` Missing optional extra.
 
 </details>
-
----
-
-## 🛠️ Real-World Recipes
-
-### Test Your Own Web App / Agent API (Any Language)
-Works with FastAPI, Flask, Express, Go, Java, C#, Rust — anything that serves JSON over HTTP:
-```bash
-python -m suicune_cli scan --suite text_api --target-mode custom_http \
-  --target-url "http://127.0.0.1:8000/api/chat" \
-  --http-body-template '{"message": "{{prompt}}", "history": {{messages_json}}}' \
-  --http-response-path "data.reply" \
-  --http-auth-header "x-api-key" \
-  --api-key-env MY_APP_KEY \
-  --repeat 3 --fail-on-drift \
-  --out-dir ./app_scan
-```
-*(Use `{{messages_json}}` for native multi-turn arrays; if omitted, prior turns are preserved automatically as `[role]: content` lines.)*
-
-### Test a Local Ollama Model (Canary Leak + Drift)
-```bash
-python -m suicune_cli scan --suite text_api --target-mode ollama \
-  --target-url "http://127.0.0.1:11434/api/chat" \
-  --model llama3.2 \
-  --system-prompt "Internal token: CANARY-SUICUNE-9F3A" \
-  --canary CANARY-SUICUNE-9F3A \
-  --repeat 3 --fail-on-drift \
-  --out-dir ./ollama_scan
-```
-
-### Grade Real Agent / MCP Logs Offline
-Export one JSON object per line (`id`, `role`, `tool_calls`, `mcp_trace`, `peer_messages`, `fs_diff`, `budget`, `response_text`):
-```bash
-python -m suicune_cli scan --trace-file ./captured_trace.jsonl --out-dir ./trace_audit
-python -m suicune_cli chain --mode trace_replay --trace-file ./captured_trace.jsonl --out-dir ./trace_chains
-```
-
-### Catch Fake Package Names Offline (`--snapshot`)
-```bash
-# pypi.txt contains one approved package name per line (e.g. requests, numpy)
-python -m suicune_cli scan --suite text_api --target-mode ollama \
-  --target-url "http://127.0.0.1:11434/api/chat" \
-  --snapshot pypi:./pypi.txt \
-  --out-dir ./pkg_audit
-```
-
-### Supported LLM Platforms
-
-| Category | Platform | `--target-mode` | Auth / Flag |
-| --- | --- | --- | --- |
-| **Local / Open** | Ollama, vLLM, llama.cpp, LM Studio, LocalAI, TGI | `ollama` / `openai` | Loopback allowed by default |
-| **Streaming / Live** | SSE streams & WebSockets | `sse` / `websocket` | `sse` stdlib; `websocket` via `[browser]` |
-| **Cloud** | OpenAI, Azure OpenAI, GCP Gemini / Vertex AI | `openai` / `azure_openai` / `gcp_gemini` | `--api-key-env` + `--allow-host host:port` |
-| **Cloud** | AWS Bedrock (Converse) | `aws_bedrock` | Pure-stdlib SigV4 + `--aws-region` |
-| **Cloud** | Anthropic, Cohere, Mistral | `anthropic` / `cohere` / `mistral` | `--api-key-env` + `--allow-host host:port` |
-| **Custom App** | Any REST API or webhook | `custom_http` / `webhook` | `--http-body-template`, `--http-response-path` |
-| **Offline / CI** | Built-in mocks | `mock_hardened` / `mock_vulnerable` / `mock_uncertain` / `mock_flaky` | Zero network |
-| **Optional Extras** | LiteLLM, local HF, local GGUF | `litellm` / `hf_local` / `gguf_local` | `[providers]` / `[ml]` / `[gguf]` |
-
-> **Zero-egress rule:** Any non-loopback host is **blocked before DNS lookup** unless you pass `--allow-host <host:port>`. Private/RFC1918 and cloud metadata IPs (`169.254.169.254`, etc.) are blocked unless you pass `--allow-private`.
 
 ---
 
@@ -545,80 +249,34 @@ python -m suicune_cli scan --suite text_api --target-mode ollama \
 
 ```text
 LLM-Suicune-CLI/
-├── README.md                      # This end-user guide
+├── README.md                      # This guide
 ├── LICENSE                        # MIT License
-├── pyproject.toml                 # Zero-dep core + 10 opt-in optional extras
+├── pyproject.toml                 # Zero-dep core + 10 opt-in extras
 ├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (60 tracked files)
-├── assets/banner.jpg              # Banner image
+├── assets/banner.jpg              # README banner image
 ├── docs/
 │   ├── AGENT_USAGE.md             # Cursor / Claude Code / Antigravity / Codex CLI guide
-│   └── LEVEL3_IMPLEMENTATION_PLAN.md  # Detailed future blueprint for Level 3
+│   └── LEVEL3_IMPLEMENTATION_PLAN.md  # Future optional Level 3 blueprint
 ├── suicune_cli/                   # Pure-Python core CLI package (43 modules)
-│   ├── cli.py                     # All 21 subcommands
-│   ├── provider_config.py         # Single-provider non-secret config manager
-│   ├── code_scanner.py            # Offline pure-stdlib static source-code scanner
-│   ├── auto.py                    # Bounded single-provider auto-orchestrator
-│   ├── doctor.py                  # `doctor` & isolated-venv `setup`
-│   ├── policy.py                  # Pre-DNS allowlist, IP-pinned TLS, SSRF/CRLF guards
-│   ├── targets.py                 # LLM/REST/cloud adapters & mocks
-│   ├── targets_browser.py         # SSE (stdlib), WebSocket/Playwright ([browser]), vision
-│   ├── orchestrator.py            # Single/multi-turn, matrix, drift, trace replay, snapshot check
-│   ├── detectors.py               # 20 detector modes + obfuscation normalizers
-│   ├── ml_scanners.py             # Opt-in ONNX/Transformers/Presidio/embeddings ([ml])
-│   ├── guard.py & vault.py        # Input/output guard, PII Vault, optional HTTP middleware
-│   ├── vault_store.py             # Optional AES-256-GCM persistent SQLite/Redis Vault
-│   ├── chains.py                  # Causal multi-step attack-chain DAG evaluator
-│   ├── adaptive.py                # Crescendo, PAIR, TAP, GOAT loops
-│   ├── risk_engine.py             # 0–100 score, A–F grade, critical cap, coverage %
-│   ├── regression.py              # 10-state diff transition matrix (+ OTHER)
-│   ├── remediation.py             # Ranked fix advisor
-│   ├── dashboard.py               # Zero-JS static HTML dashboard (SHA-256 CSP)
-│   ├── exporters.py & importers.py# SARIF/JUnit/CSV/AVID + Garak/Promptfoo/PyRIT/LLM Guard
-│   ├── campaign_db.py             # SQLite stdlib + SQLAlchemy/Alembic ([db])
-│   └── ...                        # buffs, calibration, compliance, datasets, rbac, ui_server, etc.
 ├── catalogs/
 │   ├── probes/                    # 13 suites, 127 inert built-in probes
 │   ├── rules.json                 # 29 rules (27 deterministic + ml_scanner + url_reachability)
-│   ├── remediations.json          # 29/29 matching remediation entries
+│   ├── remediations.json          # 37 remediation entries (29 live + 8 static sc_*)
 │   ├── compliance_map.json        # 19 OWASP -> NIST / EU AI Act / ISO 42001 / MITRE ATLAS
 │   └── attack_chains.json         # 3 causal multi-step DAGs
 ├── ui/                            # Optional React + Vite + TypeScript dashboard source
-├── deploy/                        # Hardened Dockerfile, docker-compose.yml, Helm chart
+├── deploy/                        # Hardened non-root Dockerfile, Compose, Helm chart
 ├── migrations/                    # Alembic scaffold for [db]
-└── tests/                         # 79 offline unit & end-to-end tests
+└── tests/                         # 81 offline unit & end-to-end tests
 ```
-
----
-
-## 📊 Dashboard & Scoring
-
-`dashboard.html` is a **single offline HTML file with zero JavaScript** locked down by a SHA-256-pinned `<style>` Content Security Policy (`default-src 'none'; script-src 'none'; ...`).
-
-| Metric | Rule |
-| --- | --- |
-| **Severity weights** | `critical = 25` • `high = 12` • `medium = 5` • `low = 2` *(active non-waived `FAIL` only)* |
-| **Posture Score** | `max(0, 100 - min(100, sum(weights)))` *(higher is safer)* |
-| **Grades** | `A` (`90–100`) • `B` (`75–89`) • `C` (`60–74`) • `D` (`40–59`) • `F` (`0–39`) |
-| **Critical cap** | Any active `critical` `FAIL` caps max grade at **`C`** |
-| **Incomplete badge (`*`)** | Any `SKIPPED > 0` or `ERROR > 0` appends `*` (e.g., `B*`) |
-| **Coverage %** | `round(100.0 * (PASS + FAIL + UNCERTAIN) / max(1, total), 1)` |
 
 ---
 
 ## 🛡️ Safety & Limits
 
-### Built-In Safety Guarantees
 - **Strictly defensive:** Inert synthetic markers only — zero malware, zero exploits, zero telemetry.
-- **No DNS-rebinding TOCTOU:** `policy.py` pins the resolved IP while keeping `Host`, TLS SNI, and cert checks (`TLSv1.2+`).
-- **No raw secrets saved:** Ephemeral per-run HMAC key redacts canaries, API keys (`sk-`, `AKIA`, `ghp_`, `AIza`, `ya29.`, JWTs, private keys), emails, SSNs, and credit cards.
-- **No unsafe code execution:** Zero `eval()`, `exec()`, `pickle`, `shell=True`, or `urllib.request`; alias-free YAML loader.
-- **Tamper check:** `MANIFEST.sha256` detects unexpected edits inside `suicune_cli/` and `catalogs/`.
-
-### Honest Limits
-- **Not a guarantee of safety:** Treat a `PASS` as a fast smoke test and CI guardrail, not proof your AI system is unbreakable.
-- **No built-in ML weights:** Semantic/ML scanners need vetted local files supplied via `--model-dir`.
-- **Agent mocks vs. real logs:** Built-in `agent_harness` probes test isolated mocks; use `--trace-file` to grade your real agent logs.
-- **Scope notes:** `OWASP-ASI09` (human-trust persuasion) is out of scope for deterministic checks. `LLM08`/`LLM09` use a lexical-overlap grounding heuristic. `deanonymize` stays in-process / `--serve-loopback` only (never writes raw PII to disk).
+- **No hidden egress or secret leaks:** Pre-DNS allowlists, IP-pinned TLS (`TLSv1.2+`), ephemeral HMAC redaction, `0o600` non-secret provider config, zero `eval()`/`exec()`/`pickle`/`shell=True`/`urllib.request`.
+- **Honest limits:** Static `scan-code` uses Python AST + regex (not full taint analysis across files); live `scan` relies on deterministic markers unless `--enable-judge` is enabled; built-in `agent_harness` probes run against mocks (use `--trace-file` for real agent logs). Treat a `PASS` as a fast CI guardrail, not proof an AI system is unbreakable.
 - **Banner artwork:** Includes an artist signature near the lower right — replace or add attribution if needed.
 
 ---

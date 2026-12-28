@@ -10,7 +10,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -75,7 +74,6 @@ EXTRAS_CATALOG: dict[str, dict[str, Any]] = {
 }
 
 VALID_PROFILES = frozenset(EXTRAS_CATALOG.keys()) | {"all"}
-EXTERNAL_TOOLS = ("garak", "pyrit", "promptfoo")
 
 
 def _module_available(module_name: str) -> bool:
@@ -127,7 +125,6 @@ def run_doctor(base_dir: Path, *, model_dir: Path | None = None) -> dict[str, An
         }
 
     ui_index = resolved_base / "ui" / "dist" / "index.html"
-    ext_tools = {tool: shutil.which(tool) for tool in EXTERNAL_TOOLS}
     report: dict[str, Any] = {
         "python": {
             "version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
@@ -142,7 +139,6 @@ def run_doctor(base_dir: Path, *, model_dir: Path | None = None) -> dict[str, An
             "tokenizers_available": _module_available("tokenizers"),
         },
         "extras": extras_status,
-        "external_tools": {k: bool(v) for k, v in ext_tools.items()},
     }
     if model_dir is not None:
         report["model_dir"] = _inspect_model_dir(model_dir)
@@ -172,11 +168,6 @@ def format_doctor_text(report: dict[str, Any]) -> str:
         missing = [m for m, ok in info["modules"].items() if not ok]
         suffix = f" [missing: {', '.join(missing)}]" if missing and info["partial"] else ""
         lines.append(f"  [{state}] {name:<16} {info['summary']}{suffix}")
-
-    lines.append("")
-    lines.append("Optional external tools (for `suicune import`):")
-    for tool, present in report["external_tools"].items():
-        lines.append(f"  [{'found  ' if present else 'missing'}] {tool}")
 
     if "model_dir" in report:
         md = report["model_dir"]

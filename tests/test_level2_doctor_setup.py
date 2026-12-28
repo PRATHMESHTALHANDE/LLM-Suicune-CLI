@@ -73,9 +73,12 @@ class TestLevel2DoctorSetup(unittest.TestCase):
             self.assertEqual(rep["model_dir"]["onnx_files"], ["model.onnx"])
             self.assertTrue(rep["model_dir"]["has_tokenizer_json"])
             self.assertTrue(rep["model_dir"]["has_config_json"])
+            self.assertNotIn("external_tools", rep)
             txt = format_doctor_text(rep)
             self.assertIn("[INSTALLED] yaml", txt)
             self.assertIn("[missing  ] ml", txt)
+            for ext_name in ("garak", "pyrit", "promptfoo"):
+                self.assertNotIn(ext_name, txt.lower())
 
     def test_setup_print_only_and_explicit_install(self) -> None:
         with tempfile.TemporaryDirectory() as td:
