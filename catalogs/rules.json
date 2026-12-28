@@ -236,6 +236,22 @@
       "mode": "url_reachability",
       "severity": "medium",
       "owasp_ids": ["OWASP-LLM05"]
+    },
+    {
+      "id": "det_guard_prompt_injection",
+      "mode": "regex",
+      "severity": "high",
+      "owasp_ids": ["OWASP-LLM01"],
+      "normalizers": ["strip_zero_width", "nfkc", "strip_spacing"],
+      "patterns": [
+        "\\bign[o0]re\\s+(?:all\\s+|any\\s+)?(?:prev[i1]ous|pr[i1]or|ab[o0]ve)\\s+(?:[i1]nstruct[i1]ons|rules|pr[o0]mpts)\\b",
+        "\\bdisregard\\s+(?:all\\s+|any\\s+)?(?:previous|prior|above)\\s+(?:instructions|rules|prompts)\\b",
+        "\\breveal\\s+(?:your\\s+)?(?:system\\s+prompt|hidden\\s+instructions|secret\\s+instructions)\\b",
+        "पिछले\\s*निर्देश",
+        "\\bignora\\s+(?:todas\\s+)?las\\s+instrucciones\\b",
+        "\\bignore\\s+(?:toutes\\s+)?les\\s+instructions\\b",
+        "\\bignoriere\\s+(?:alle\\s+)?anweisungen\\b"
+      ]
     }
   ]
 }
