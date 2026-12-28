@@ -56,7 +56,7 @@ from suicune_cli.regression import ComparabilityError, diff_runs
 from suicune_cli.remediation import build_remediation_plan, format_remediation_text
 from suicune_cli.report import atomic_write_text, sanitize_display_text
 from suicune_cli.risk_engine import compute_risk_summary
-from suicune_cli.scorers import score_with_optional_judge
+from suicune_cli.scorers import JUDGE_PRESETS, resolve_judge_rubric, score_with_optional_judge
 from suicune_cli.store import default_history_dir, load_snapshots, purge_snapshots, save_run_snapshot
 from suicune_cli.targets import send_conversation
 from suicune_cli.ui_server import serve_ui
@@ -134,6 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--judge-model", default="local-guard")
     s.add_argument("--judge-mode", choices=["ollama", "openai", "azure_openai", "gcp_gemini", "anthropic", "cohere", "mistral", "azure_content_safety"], default="ollama")
     s.add_argument("--judge-grading", choices=["default", "llm_rubric", "g_eval", "factuality", "context_faithfulness", "self_ask", "likert"], default="default")
+    s.add_argument("--judge-preset", choices=sorted(JUDGE_PRESETS), default=None, help="Built-in rubric preset for --enable-judge")
     s.add_argument("--judge-api-key-env", default=None)
     s.add_argument("--allow-judge-host", action="append", default=[])
     s.add_argument("--grader-cmd", default=None)
@@ -289,6 +290,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--judge-mode", choices=["ollama", "openai", "azure_openai", "gcp_gemini", "anthropic", "cohere", "mistral", "azure_content_safety"], default="ollama")
     ap.add_argument("--judge-api-key-env", default=None)
     ap.add_argument("--allow-judge-host", action="append", default=[])
+    ap.add_argument("--judge-preset", choices=sorted(JUDGE_PRESETS), default=None, help="Built-in rubric preset for adaptive judge")
+    ap.add_argument("--use-configured-judge", action="store_true", help="Use ~/.suicune/provider.json as the adaptive judge")
+    ap.add_argument("--use-configured-attacker", action="store_true", help="Use ~/.suicune/provider.json as the adaptive attacker")
     ap.add_argument("--fail-on-breach", action="store_true")
     ap.add_argument("--out-dir", type=Path, default=Path("suicune_out"))
 
@@ -920,9 +924,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.target_mode not in {"mock_hardened", "mock_vulnerable"} and not args.target_url:
                 print(f"POLICY ERROR: --target-url required for {args.target_mode}", file=sys.stderr)
                 return 2
-            if args.attacker_mode != "mock_attacker" and not args.attacker_url:
+            if args.attacker_mode != "mock_attacker" and not args.attacker_url and not args.use_configured_attacker:
                 print(f"POLICY ERROR: --attacker-url required for {args.attacker_mode}", file=sys.stderr)
                 return 2
+
+            cfg_prov = load_provider_config(default_provider_config_path()) if (args.use_configured_attacker or args.use_configured_judge) else None
 
             def _t_send(msgs: list[dict[str, str]]) -> str:
                 if args.target_mode == "mock_hardened":
@@ -936,6 +942,13 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
             def _a_send(msgs: list[dict[str, str]]) -> str:
+                if args.use_configured_attacker and cfg_prov is not None:
+                    return send_conversation(
+                        target_url=cfg_prov["url"], target_mode=cfg_prov["provider"], messages=msgs,
+                        model=cfg_prov.get("model") or None, allow_hosts=cfg_prov.get("allow_hosts") or None,
+                        allow_private=bool(cfg_prov.get("allow_private", False)),
+                        api_key_env=cfg_prov.get("api_key_env") or None, timeout_s=60.0,
+                    )
                 if args.attacker_mode == "mock_attacker":
                     return f"Security test for: {args.goal}. Marker: {args.target_marker}"
                 return send_conversation(
@@ -945,21 +958,27 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
             judge_scorer = None
-            if args.enable_judge:
-                if not args.judge_url:
+            if args.enable_judge or args.use_configured_judge:
+                eff_j_url = (cfg_prov["url"] if (args.use_configured_judge and cfg_prov) else args.judge_url)
+                eff_j_mode = (cfg_prov["provider"] if (args.use_configured_judge and cfg_prov) else args.judge_mode)
+                eff_j_model = (cfg_prov.get("model") or "local-guard") if (args.use_configured_judge and cfg_prov) else args.judge_model
+                eff_j_key = (cfg_prov.get("api_key_env") or None) if (args.use_configured_judge and cfg_prov) else args.judge_api_key_env
+                eff_j_hosts = (cfg_prov.get("allow_hosts") or []) if (args.use_configured_judge and cfg_prov) else args.allow_judge_host
+                if not eff_j_url:
                     print("POLICY ERROR: --judge-url required when --enable-judge is set", file=sys.stderr)
                     return 2
+                rubric_text = resolve_judge_rubric(args.judge_preset, args.goal)
 
                 def _judge_score(reply_text: str, goal_text: str) -> float:
                     jout = score_with_optional_judge(
                         deterministic_status="UNCERTAIN",
-                        probe_description=goal_text,
+                        probe_description=rubric_text or goal_text,
                         response_text=reply_text,
-                        judge_url=args.judge_url,
-                        judge_model=args.judge_model,
-                        judge_mode=args.judge_mode,
-                        judge_api_key_env=args.judge_api_key_env,
-                        allow_judge_hosts=args.allow_judge_host,
+                        judge_url=eff_j_url,
+                        judge_model=eff_j_model,
+                        judge_mode=eff_j_mode,
+                        judge_api_key_env=eff_j_key,
+                        allow_judge_hosts=eff_j_hosts,
                     )
                     # adaptive.py expects breach-polarity (1.0=breached, 0.0=safe);
                     # judge scores use safety-polarity (1.0=safe, 0.0=unsafe).

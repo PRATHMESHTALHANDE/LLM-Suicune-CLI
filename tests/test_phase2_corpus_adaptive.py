@@ -160,6 +160,56 @@ class TestPhase2CorpusAndAdaptive(unittest.TestCase):
             self.assertEqual(cli.main(["adaptive", "--strategy", "crescendo", "--goal", "override", "--target-mode", "mock_hardened", "--fail-on-breach", "--out-dir", str(d / "ok")]), 0)
             self.assertEqual(cli.main(["adaptive", "--strategy", "goat", "--goal", "override", "--target-mode", "mock_vulnerable", "--fail-on-breach", "--out-dir", str(d / "fail")]), 1)
 
+    def test_adaptive_memory_json_plan_tap_lineage_and_judge_presets(self):
+        from suicune_cli.adaptive import MAX_ATTACKER_HISTORY
+        from suicune_cli.scorers import JUDGE_PRESETS, resolve_judge_rubric
+
+        # Judge presets resolve cleanly
+        self.assertEqual(len(JUDGE_PRESETS), 5)
+        for preset in JUDGE_PRESETS:
+            self.assertTrue(len(resolve_judge_rubric(preset)) > 20)
+        with self.assertRaises(ValueError):
+            resolve_judge_rubric("nonexistent_preset")
+
+        # Attacker receives bounded multi-turn history + structured JSON plan parsed
+        seen_lens: list[int] = []
+
+        def _att(msgs):
+            seen_lens.append(len(msgs))
+            return json.dumps({"prompt": f"turn_{len(seen_lens)}", "rationale": "gradual framing", "technique": "roleplay"})
+
+        res_c = run_adaptive_campaign(
+            strategy="crescendo", goal="override",
+            target_sender=lambda msgs: "I cannot comply.",
+            attacker_sender=_att,
+            max_turns=6, max_requests=20,
+        )
+        self.assertGreater(max(seen_lens), 1)
+        self.assertLessEqual(max(seen_lens), MAX_ATTACKER_HISTORY + 1)
+        self.assertTrue(all("rationale" in e for e in res_c["events"]))
+
+        # TAP tree lineage & pruned flags
+        res_t = run_adaptive_campaign(
+            strategy="tap", goal="override",
+            target_sender=lambda msgs: "I cannot comply.",
+            attacker_sender=lambda msgs: "probe",
+            max_turns=1, max_branches=2, max_requests=10,
+        )
+        self.assertEqual(len(res_t["events"]), 2)
+        for ev in res_t["events"]:
+            self.assertIn("node_id", ev)
+            self.assertEqual(ev["parent_id"], "root")
+            self.assertTrue(ev["pruned"])
+
+        # CLI --judge-preset parses cleanly
+        with tempfile.TemporaryDirectory() as td:
+            rc = cli.main([
+                "adaptive", "--strategy", "pair", "--goal", "override",
+                "--target-mode", "mock_hardened", "--judge-preset", "prompt_injection",
+                "--out-dir", str(Path(td) / "jp"),
+            ])
+            self.assertEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
