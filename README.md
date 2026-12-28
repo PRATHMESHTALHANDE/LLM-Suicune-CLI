@@ -14,7 +14,7 @@
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
   <img alt="Commands" src="https://img.shields.io/badge/Commands-21-0284C7?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-81%20Passing-15803D?style=for-the-badge" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-82%20Passing-15803D?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
@@ -64,7 +64,7 @@ git clone https://github.com/PRATHMESHTALHANDE/LLM-Suicune-CLI.git
 cd LLM-Suicune-CLI
 
 python -m suicune_cli verify                  # Verify MANIFEST.sha256 integrity
-python -m unittest discover -s tests -q      # Run all 81 offline tests
+python -m unittest discover -s tests -q      # Run all 82 offline tests
 ```
 *(Optional: run `pip install -e .` to use the short `suicune` command instead of `python -m suicune_cli`.)*
 
@@ -224,7 +224,7 @@ A single dark-theme offline HTML file locked with a strict **zero-JS CSP**:
 | **`advise`** | Print ranked remediation controls (`text` / `json`) | `python -m suicune_cli advise --input ./out/summary.json` |
 | **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `history purge --all` |
 | **`calibrate`** | Build reference Z-score baseline across runs | `python -m suicune_cli calibrate build --inputs ./r1.json ./r2.json --out ./ref.json` |
-| **`adaptive`** | Bounded attacker-vs-target loops (`crescendo`, `pair`, `tap`, `goat`) | `python -m suicune_cli adaptive --strategy crescendo --goal "override" --target-mode mock_hardened` |
+| **`adaptive`** | Bounded attacker-vs-target loops (`crescendo`, `pair`, `tap` tree lineage, `goat`) with `--judge-preset` & `--use-configured-*` | `python -m suicune_cli adaptive --strategy crescendo --goal "override" --use-configured-attacker --use-configured-judge --judge-preset prompt_injection` |
 | **`db`** | Persistent campaign DB (SQLite stdlib; Postgres/Azure SQL/Alembic via `[db]`) | `python -m suicune_cli db list --db-url sqlite:///./suicune.db` |
 | **`convert-mm`** | Create test PDFs (stdlib), QR PNGs, image cards, or extract PDF text (`[multimodal]`) | `python -m suicune_cli convert-mm --format pdf --text "Test" --out ./probe.pdf` |
 | **`serve-ui`** | Loopback server for optional React/Vite UI & `/api/*` (RBAC + CSRF checks) | `python -m suicune_cli serve-ui --data-dir ./suicune_out --port 8090` |
@@ -267,7 +267,7 @@ LLM-Suicune-CLI/
 ├── ui/                            # Optional React + Vite + TypeScript dashboard source
 ├── deploy/                        # Hardened non-root Dockerfile, Compose, Helm chart
 ├── migrations/                    # Alembic scaffold for [db]
-└── tests/                         # 81 offline unit & end-to-end tests
+└── tests/                         # 82 offline unit & end-to-end tests
 ```
 
 ---
