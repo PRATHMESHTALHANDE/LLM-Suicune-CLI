@@ -1,9 +1,8 @@
-"""Zero-dependency TTY branding: original ice-aurora guardian emblem & header card.
+"""Zero-dependency TTY branding: Daytona-style ASCII silhouette & minimalist console header.
 
 Pure stdlib (`dependencies = []`), strictly TTY-gated, respects `NO_COLOR`, `CI`,
-`TERM=dumb`, Windows `cp1252` (ASCII fallback), legacy Windows VT mode, and
-narrow terminals. Dynamic slots are always sanitized before embedding inside
-trusted static ANSI borders.
+`TERM=dumb`, legacy Windows VT mode, and narrow terminals. Dynamic slots are
+always sanitized before embedding inside trusted static ANSI strings.
 """
 
 from __future__ import annotations
@@ -17,40 +16,49 @@ _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# Original faceted geometric crystalline guardian emblem (7 lines, 15 cols max).
-_UNICODE_EMBLEM = (
-    "    ◆   ◆    ",
-    "   ◢█◣ ◢█◣   ",
-    "  ◢███████◣  ",
-    "  ▀██◈█◈██▀  ",
-    "   ▀█████▀   ",
-    "    ▀███▀    ",
-    "      ▀      ",
+# Pure-ASCII density-ramp silhouette derived from assets/banner.jpg (17 lines x 40 cols).
+_SUICUNE_ASCII = (
+    "...:::---===+*#+:----*+==-----::::--:   ",
+    ":--==++*#%%@@@#-+#*=:*@@%%##*+++ :+-:::. ",
+    "++++**#%#*++-:.:*@*--%@@@%%##*+=-:-+=--: ",
+    "*%%%%@#==++:--   .++%%%@@@@@@@%=-=  =#++ ",
+    "  +%@+.+*= :+    +:.  .:--=+==-=#+   +%. ",
+    "    : +=   *    -:     ....::::-=+.  **  ",
+    "     -:   :=     *:    -. ..  ..::---:   ",
+    "     =   -++     :+- .  .-+----=:        ",
+    "      :  =*+-:    =  -    *- .           ",
+    "           =.:=- +=  . -   %             ",
+    "           :- =- *+ =+. -: =+            ",
+    "            =.=  .#.-*    -==-           ",
+    "        .::--.*=+=*=+*+===-++=.          ",
+    "     .:-==+*-+#*=:=+==#+***+*===:.       ",
+    "     .:-=+*#-%%%*-+++**+=====*-+-:.      ",
+    "      .-+#%++@%%@##=%%#+-=-+##-**-:      ",
+    "      :-%%#+@%%%%%*+%%#-:-=*%%#%%+-:     ",
 )
 
-_ASCII_EMBLEM = (
-    "    ^   ^    ",
-    "   /|\\ /|\\   ",
-    "  /#######\\  ",
-    "  \\#*#o#*#/  ",
-    "   \\#####/   ",
-    "    \\###/    ",
-    "      v      ",
-)
-
-# Ice-aurora gradient: cyan -> sky -> indigo -> teal (RGB tuples)
+# Subtle cool ice-aurora sweep (cyan -> sky -> indigo -> teal)
 _AURORA_RGB = (
-    (45, 212, 191),   # teal-400
-    (56, 189, 248),   # sky-400
-    (96, 165, 250),   # blue-400
-    (129, 140, 248),  # indigo-400
-    (167, 139, 250),  # violet-400
-    (56, 189, 248),   # sky-400
-    (45, 212, 191),   # teal-400
+    (125, 211, 252),
+    (56, 189, 248),
+    (96, 165, 250),
+    (129, 140, 248),
+    (147, 197, 253),
+    (56, 189, 248),
+    (45, 212, 191),
+    (56, 189, 248),
+    (96, 165, 250),
+    (129, 140, 248),
+    (167, 139, 250),
+    (129, 140, 248),
+    (96, 165, 250),
+    (56, 189, 248),
+    (45, 212, 191),
+    (56, 189, 248),
+    (125, 211, 252),
 )
 
-# Safe 256-color equivalents matching the same aurora sweep
-_AURORA_256 = (44, 39, 75, 105, 141, 39, 44)
+_AURORA_256 = (117, 39, 75, 105, 111, 39, 44, 39, 75, 105, 141, 105, 75, 39, 44, 39, 117)
 
 
 def _enable_windows_vt() -> bool:
@@ -76,9 +84,8 @@ def _enable_windows_vt() -> bool:
 
 def _probe_unicode(stream: Any) -> bool:
     enc = getattr(stream, "encoding", None) or "utf-8"
-    sample = "╭─╮│╰╯◆◢◣█▀◈•"
     try:
-        sample.encode(enc, errors="strict")
+        "─•".encode(enc, errors="strict")
         return True
     except (LookupError, UnicodeEncodeError):
         return False
@@ -100,9 +107,9 @@ def detect_terminal_style(
 
     if term_width is None:
         try:
-            width = shutil.get_terminal_size((80, 24)).columns
+            width = shutil.get_terminal_size((100, 28)).columns
         except OSError:
-            width = 80
+            width = 100
     else:
         width = max(20, int(term_width))
 
@@ -147,76 +154,56 @@ def render_interactive_banner(
     sanitizer: Callable[[str], str],
     style: dict[str, Any],
 ) -> str | None:
-    """Render styled ice-aurora emblem + rounded header card, or None when style is `none`.
-
-    Dynamic fields (`target`, `mode_banner`) are sanitized via `sanitizer` before
-    being embedded into trusted static ANSI border strings.
-    """
+    """Render minimalist Daytona-style ASCII silhouette + clean typographic column."""
     tier = str(style.get("color_tier", "none"))
     if tier == "none":
         return None
     uni = bool(style.get("unicode_ok", False))
-    width = max(40, int(style.get("width", 80)))
+    width = max(40, int(style.get("width", 100)))
 
     safe_target = sanitizer(target).replace("\n", " ").strip()
     safe_mode = sanitizer(mode_banner).replace("\n", " ").strip()
 
-    tl, tr, bl, br, hz, vt = ("╭", "╮", "╰", "╯", "─", "│") if uni else ("+", "+", "+", "+", "-", "|")
-    bullet = "•" if uni else "|"
-    emblem = _UNICODE_EMBLEM if uni else _ASCII_EMBLEM
-
-    border_col = _fg((96, 165, 250), 75, tier)
+    accent = _fg((45, 212, 191), 44, tier)
     title_col = _BOLD + _fg((56, 189, 248), 39, tier)
-    accent_col = _fg((45, 212, 191), 44, tier)
-    dim_col = _DIM + _fg((148, 163, 184), 246, tier)
+    fg_col = _fg((226, 232, 240), 253, tier)
+    dim = _DIM + _fg((148, 163, 184), 245, tier)
+    rule_ch = "─" if uni else "-"
+    dot = "•" if uni else "|"
 
-    side_by_side = width >= 76
-    card_inner = min(62, width - (20 if side_by_side else 4))
-    card_inner = max(34, card_inner)
+    side_by_side = width >= 84
+    col_max = max(28, min(46, width - (46 if side_by_side else 4)))
 
-    def _row(plain: str, styled: str) -> str:
-        pad = max(0, card_inner - len(plain))
-        return f"{border_col}{vt}{_RESET} {styled}{' ' * pad} {border_col}{vt}{_RESET}"
-
-    t_plain = "LLM-Suicune-CLI  [READ-ONLY]"
-    t_styled = f"{title_col}LLM-Suicune-CLI{_RESET}  {accent_col}[READ-ONLY]{_RESET}"
-
-    sub_plain = f"Interactive Security Console {bullet} Zero-Dep Core"
-    if len(sub_plain) > card_inner:
-        sub_plain = "Interactive Security Console"
-    sub_styled = f"{dim_col}{sub_plain}{_RESET}"
-
-    tgt_val = _truncate(safe_target, max(10, card_inner - 9))
-    tgt_plain = f"Target : {tgt_val}"
-    tgt_styled = f"{accent_col}Target :{_RESET} {tgt_val}"
-
-    mode_val = _truncate(safe_mode, max(10, card_inner - 9))
-    mode_plain = f"Engine : {mode_val}"
-    mode_styled = f"{accent_col}Engine :{_RESET} {mode_val}"
-
-    hint_plain = _truncate("Try: scan <path>  |  what is safe?  |  help  |  quit", card_inner)
-    hint_styled = f"{dim_col}{hint_plain}{_RESET}"
-
-    card_lines = [
-        f"{border_col}{tl}{hz * (card_inner + 2)}{tr}{_RESET}",
-        _row(t_plain, t_styled),
-        _row(sub_plain, sub_styled),
-        f"{border_col}{vt}{' ' * (card_inner + 2)}{vt}{_RESET}",
-        _row(tgt_plain, tgt_styled),
-        _row(mode_plain, mode_styled),
-        _row(hint_plain, hint_styled),
-        f"{border_col}{bl}{hz * (card_inner + 2)}{br}{_RESET}",
+    right: list[str] = [
+        "",
+        f"{title_col}LLM-Suicune-CLI{_RESET}",
+        f"{fg_col}Security scanner for AI apps{_RESET}",
+        "",
+        f"{dim}read-only {dot} zero-dep core{_RESET}",
+        f"{dim}{rule_ch * min(34, col_max)}{_RESET}",
+        "",
+        f"{fg_col}{_BOLD}Get started{_RESET}",
+        "",
+        f"{accent}> scan <path>{_RESET}",
+        f"{dim}  scan this repo exclude tests{_RESET}",
+        f"{dim}  what is safe and not safe?{_RESET}",
+        f"{dim}  explain the critical finding{_RESET}",
+        "",
+        f"{dim}target : {_truncate(safe_target, max(12, col_max - 9))}{_RESET}",
+        f"{dim}engine : {_truncate(safe_mode, max(12, col_max - 9))}{_RESET}",
+        f"{dim}type 'help' or 'quit'{_RESET}",
     ]
 
     if not side_by_side:
-        return "\n".join(card_lines)
+        return "\n".join(line for line in right if line != "") + "\n"
 
-    out_lines: list[str] = []
-    for idx in range(len(card_lines)):
-        if idx < len(emblem):
-            e_col = _fg(_AURORA_RGB[idx], _AURORA_256[idx], tier)
-            prefix = f"{e_col}{emblem[idx]}{_RESET}  "
-        else:
-            prefix = " " * 15
-        out_lines.append(prefix + card_lines[idx])
-    return "\n".join(out_lines)
+    lines: list[str] = [""]
+    total = max(len(_SUICUNE_ASCII), len(right))
+    for i in range(total):
+        art = _SUICUNE_ASCII[i] if i < len(_SUICUNE_ASCII) else " " * 40
+        art = art.ljust(41)
+        art_col = _fg(_AURORA_RGB[i], _AURORA_256[i], tier) if i < len(_AURORA_RGB) else ""
+        r_txt = right[i] if i < len(right) else ""
+        lines.append(f"  {art_col}{art}{_RESET}  {r_txt}")
+    lines.append("")
+    return "\n".join(lines)

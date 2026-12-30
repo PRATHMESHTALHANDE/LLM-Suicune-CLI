@@ -1,4 +1,4 @@
-"""Zero-JS static HTML + inline SVG glassmorphic dashboard with SHA-256-pinned <style> CSP."""
+"""Zero-JS static HTML + inline SVG glassmorphic Bento dashboard (SHA-256-pinned CSP)."""
 
 from __future__ import annotations
 
@@ -14,61 +14,77 @@ from suicune_cli.report import atomic_write_text
 
 _STATIC_CSS = (
     ":root{"
-    "--bg:#060b18;--orb1:rgba(45,212,191,.22);--orb2:rgba(56,189,248,.22);--orb3:rgba(129,140,248,.20);"
-    "--glass:rgba(15,23,42,.58);--glass-strong:rgba(15,23,42,.74);--border:rgba(148,163,184,.22);"
-    "--spec:rgba(255,255,255,.12);--shadow:0 14px 40px rgba(2,6,23,.48);"
-    "--fg:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8;--accent-bg:rgba(56,189,248,.14);--accent-bd:rgba(56,189,248,.35);"
-    "--track:rgba(148,163,184,.20);--grid:rgba(148,163,184,.16);--axis:rgba(148,163,184,.38);"
-    "--node-bg:rgba(15,23,42,.82);--edge:rgba(148,163,184,.65);--band:rgba(56,189,248,.16);"
-    "--row-bd:rgba(148,163,184,.16);--code-bg:rgba(148,163,184,.12);"
-    "--crit:#f87171;--high:#fb923c;--med:#facc15;--low:#38bdf8;--ok:#4ade80;--neutral:#64748b;"
+    "--bg:#050a14;"
+    "--orb1:rgba(34,211,238,.28);--orb2:rgba(59,130,246,.26);--orb3:rgba(139,92,246,.24);"
+    "--glass:rgba(17,25,40,.52);--glass-strong:rgba(17,25,40,.82);"
+    "--border:rgba(255,255,255,.11);--spec:rgba(255,255,255,.18);"
+    "--shadow:0 8px 32px rgba(2,6,23,.45);"
+    "--fg:#f8fafc;--muted:#94a3b8;--accent:#38bdf8;"
+    "--accent-bg:rgba(56,189,248,.14);--accent-bd:rgba(56,189,248,.32);"
+    "--track:rgba(255,255,255,.10);--grid:rgba(255,255,255,.08);--axis:rgba(255,255,255,.22);"
+    "--node-bg:rgba(15,23,42,.75);--edge:rgba(148,163,184,.55);--band:rgba(56,189,248,.15);"
+    "--row-bd:rgba(255,255,255,.08);--code-bg:rgba(255,255,255,.08);"
+    "--crit:#fb7185;--high:#fb923c;--med:#facc15;--low:#38bdf8;--ok:#34d399;--neutral:#64748b;"
     "--emb1:#2dd4bf;--emb2:#38bdf8;--emb3:#818cf8"
     "}"
     "@media(prefers-color-scheme:light){:root{"
-    "--bg:#edf4fb;--orb1:rgba(45,212,191,.30);--orb2:rgba(56,189,248,.28);--orb3:rgba(129,140,248,.22);"
-    "--glass:rgba(255,255,255,.66);--glass-strong:rgba(255,255,255,.80);--border:rgba(15,23,42,.10);"
-    "--spec:rgba(255,255,255,.85);--shadow:0 12px 32px rgba(15,23,42,.08);"
-    "--fg:#0f172a;--muted:#475569;--accent:#0284c7;--accent-bg:rgba(2,132,199,.10);--accent-bd:rgba(2,132,199,.28);"
-    "--track:rgba(15,23,42,.10);--grid:rgba(15,23,42,.09);--axis:rgba(15,23,42,.28);"
-    "--node-bg:rgba(255,255,255,.90);--edge:rgba(71,85,105,.55);--band:rgba(2,132,199,.12);"
-    "--row-bd:rgba(15,23,42,.09);--code-bg:rgba(15,23,42,.06);"
-    "--crit:#dc2626;--high:#ea580c;--med:#ca8a04;--low:#0284c7;--ok:#16a34a;--neutral:#64748b;"
+    "--bg:#eef5fc;"
+    "--orb1:rgba(45,212,191,.36);--orb2:rgba(56,189,248,.32);--orb3:rgba(129,140,248,.26);"
+    "--glass:rgba(255,255,255,.60);--glass-strong:rgba(255,255,255,.88);"
+    "--border:rgba(15,23,42,.08);--spec:rgba(255,255,255,.92);"
+    "--shadow:0 8px 28px rgba(15,23,42,.07);"
+    "--fg:#0f172a;--muted:#475569;--accent:#0284c7;"
+    "--accent-bg:rgba(2,132,199,.10);--accent-bd:rgba(2,132,199,.25);"
+    "--track:rgba(15,23,42,.09);--grid:rgba(15,23,42,.07);--axis:rgba(15,23,42,.20);"
+    "--node-bg:rgba(255,255,255,.86);--edge:rgba(71,85,105,.50);--band:rgba(2,132,199,.12);"
+    "--row-bd:rgba(15,23,42,.07);--code-bg:rgba(15,23,42,.06);"
+    "--crit:#e11d48;--high:#ea580c;--med:#ca8a04;--low:#0284c7;--ok:#059669;--neutral:#64748b;"
     "--emb1:#0d9488;--emb2:#0284c7;--emb3:#4f46e5"
     "}}"
     "*{box-sizing:border-box}"
-    "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,system-ui,sans-serif;"
+    "body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,system-ui,sans-serif;"
     "background-color:var(--bg);"
-    "background-image:radial-gradient(640px 420px at 8% 6%,var(--orb1),transparent 65%),"
-    "radial-gradient(720px 480px at 92% 10%,var(--orb2),transparent 65%),"
-    "radial-gradient(760px 520px at 55% 95%,var(--orb3),transparent 70%);"
-    "background-attachment:fixed;color:var(--fg);margin:0;padding:28px 20px;line-height:1.45;min-height:100vh}"
-    ".wrap{max-width:1120px;margin:0 auto}"
-    ".hdr{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;"
-    "background:var(--glass);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);"
+    "background-image:radial-gradient(520px 380px at 12% 8%,var(--orb1),transparent 62%),"
+    "radial-gradient(580px 420px at 88% 12%,var(--orb2),transparent 62%),"
+    "radial-gradient(640px 480px at 50% 92%,var(--orb3),transparent 68%);"
+    "background-attachment:fixed;color:var(--fg);margin:0;padding:24px 18px;line-height:1.45;min-height:100vh;"
+    "font-variant-numeric:tabular-nums}"
+    ".wrap{max-width:1080px;margin:0 auto}"
+    ".hdr{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;"
+    "background:var(--glass);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);"
     "border:1px solid var(--border);box-shadow:var(--shadow),inset 0 1px 0 var(--spec);"
-    "border-radius:22px;padding:18px 22px;margin-bottom:22px}"
-    ".brand{display:flex;align-items:center;gap:14px}"
-    ".brand h1{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em;color:var(--fg)}"
-    ".emblem{width:46px;height:46px;flex:0 0 46px;display:block}"
+    "border-radius:18px;padding:14px 20px;margin-bottom:16px}"
+    ".brand{display:flex;align-items:center;gap:12px}"
+    ".brand h1{margin:0;font-size:17px;font-weight:650;letter-spacing:-.02em;color:var(--fg)}"
+    ".emblem{width:34px;height:34px;flex:0 0 34px;display:block}"
     ".emb-a{fill:var(--emb1)}.emb-b{fill:var(--emb2)}.emb-c{fill:var(--emb3)}"
     ".badge{background:var(--accent-bg);border:1px solid var(--accent-bd);border-radius:999px;"
-    "padding:6px 14px;font-size:12px;font-weight:600;color:var(--accent);letter-spacing:.01em}"
-    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-bottom:20px}"
-    ".card{background:var(--glass);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);"
+    "padding:4px 12px;font-size:11px;font-weight:600;color:var(--accent);letter-spacing:.02em}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:14px}"
+    ".grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px}"
+    ".card{background:var(--glass);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);"
     "border:1px solid var(--border);box-shadow:var(--shadow),inset 0 1px 0 var(--spec);"
-    "border-radius:20px;padding:20px;margin-bottom:18px}"
-    ".grid .card{margin-bottom:0}"
-    ".card h2,h2{font-size:16px;font-weight:650;margin:0 0 12px;color:var(--fg);letter-spacing:-.01em}"
-    ".big{font-size:34px;font-weight:700;margin:6px 0;color:var(--fg);letter-spacing:-.03em}"
-    ".sub{font-size:13px;color:var(--muted)}"
-    "code{background:var(--code-bg);padding:2px 6px;border-radius:6px;font-size:12px}"
-    "table{width:100%;border-collapse:collapse;font-size:13px}"
-    "th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--row-bd);vertical-align:top}"
-    "th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}"
-    "details{background:var(--glass);backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);"
+    "border-radius:18px;padding:16px 18px;margin-bottom:14px}"
+    ".grid .card,.grid2 .card{margin-bottom:0}"
+    ".card h2,h2{font-size:13px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;margin:0 0 12px;color:var(--muted)}"
+    ".big{font-size:30px;font-weight:700;margin:4px 0;color:var(--fg);letter-spacing:-.03em}"
+    ".sub{font-size:12px;color:var(--muted)}"
+    ".gauge-svg{width:150px;height:auto;display:block;margin:2px auto 0}"
+    ".sev-list{display:flex;flex-direction:column;gap:11px;margin-top:6px}"
+    ".sev-row{display:grid;grid-template-columns:72px 1fr 28px;align-items:center;gap:10px;font-size:12px}"
+    ".sev-lbl{font-weight:600;color:var(--muted);letter-spacing:.03em;font-size:11px}"
+    ".sev-track{width:100%;height:8px;border-radius:999px;background:var(--track);overflow:hidden}"
+    ".sev-fill{height:100%;border-radius:999px}"
+    ".sev-svg{width:100%;max-width:440px;height:auto;display:block}"
+    ".sev-cnt{text-align:right;font-weight:650;color:var(--fg)}"
+    "code{background:var(--code-bg);padding:2px 6px;border-radius:6px;font-size:11.5px}"
+    "table{width:100%;border-collapse:collapse;font-size:12.5px}"
+    "th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--row-bd);vertical-align:top}"
+    "th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.04em}"
+    "details{background:var(--glass);backdrop-filter:blur(20px) saturate(170%);-webkit-backdrop-filter:blur(20px) saturate(170%);"
     "border:1px solid var(--border);box-shadow:var(--shadow),inset 0 1px 0 var(--spec);"
-    "border-radius:16px;padding:13px 18px;margin-bottom:10px}"
-    "summary{cursor:pointer;font-weight:600;color:var(--fg)}"
+    "border-radius:14px;padding:11px 16px;margin-bottom:10px}"
+    "summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--fg)}"
     ".p-crit{color:var(--crit)}.p-high{color:var(--high)}.p-med{color:var(--med)}.p-low{color:var(--low)}.p-ok{color:var(--ok)}"
     ".svg-track{fill:none;stroke:var(--track)}"
     ".svg-bar-track{fill:var(--track)}"
@@ -84,7 +100,10 @@ _STATIC_CSS = (
     ".st-pass{stroke:var(--ok)}.st-pass-t{fill:var(--ok)}"
     ".st-fail{stroke:var(--crit)}.st-fail-t{fill:var(--crit)}"
     ".st-neu{stroke:var(--neutral)}.st-neu-t{fill:var(--neutral)}"
-    ".sev-critical{fill:var(--crit)}.sev-high{fill:var(--high)}.sev-medium{fill:var(--med)}.sev-low{fill:var(--low)}"
+    ".sev-critical{fill:var(--crit);background:var(--crit)}"
+    ".sev-high{fill:var(--high);background:var(--high)}"
+    ".sev-medium{fill:var(--med);background:var(--med)}"
+    ".sev-low{fill:var(--low);background:var(--low)}"
     ".g-green{stroke:var(--ok)}.g-green-t{fill:var(--ok)}"
     ".g-blue{stroke:var(--low)}.g-blue-t{fill:var(--low)}"
     ".g-yellow{stroke:var(--med)}.g-yellow-t{fill:var(--med)}"
@@ -96,7 +115,7 @@ _STATIC_CSS = (
 )
 _CSS_HASH = base64.b64encode(hashlib.sha256(_STATIC_CSS.encode("utf-8")).digest()).decode("ascii")
 
-# Original faceted geometric crystalline guardian inline SVG emblem (zero external refs)
+# Original compact geometric crystalline prism inline SVG emblem (zero external refs)
 _EMBLEM_SVG = (
     '<svg class="emblem" viewBox="0 0 64 64" role="img" aria-label="LLM-Suicune-CLI emblem">'
     '<polygon class="emb-c" points="18,8 28,22 14,26"/>'
@@ -118,9 +137,9 @@ def _render_posture_gauge_svg(score: int | None, grade: str) -> str:
     """Pure-Python semicircle posture gauge SVG (0-100, zero JS, theme-aware CSS classes)."""
     if score is None:
         return (
-            '<svg viewBox="0 0 220 120" width="220" role="img" aria-label="Posture gauge N/A">'
-            '<path class="svg-track" d="M 20 100 A 90 90 0 0 1 200 100" stroke-width="18" stroke-linecap="round"/>'
-            '<text class="svg-muted" x="110" y="92" text-anchor="middle" font-size="24" font-weight="700">N/A</text>'
+            '<svg class="gauge-svg" viewBox="0 0 220 120" role="img" aria-label="Posture gauge N/A">'
+            '<path class="svg-track" d="M 20 100 A 90 90 0 0 1 200 100" stroke-width="14" stroke-linecap="round"/>'
+            '<text class="svg-muted" x="110" y="90" text-anchor="middle" font-size="22" font-weight="700">N/A</text>'
             "</svg>"
         )
     val = max(0, min(100, int(score)))
@@ -128,30 +147,31 @@ def _render_posture_gauge_svg(score: int | None, grade: str) -> str:
     arc_len = math.pi * 90.0
     dash = round((val / 100.0) * arc_len, 1)
     return (
-        '<svg viewBox="0 0 220 120" width="220" role="img" aria-label="Posture gauge">'
-        '<path class="svg-track" d="M 20 100 A 90 90 0 0 1 200 100" stroke-width="18" stroke-linecap="round"/>'
-        f'<path class="svg-track {cls}" d="M 20 100 A 90 90 0 0 1 200 100" stroke-width="18" stroke-linecap="round" stroke-dasharray="{dash} {round(arc_len, 1)}"/>'
-        f'<text class="svg-text" x="110" y="84" text-anchor="middle" font-size="26" font-weight="700">{val}</text>'
-        f'<text class="{cls}-t" x="110" y="106" text-anchor="middle" font-size="14" font-weight="600">Grade {_esc(grade)}</text>'
+        '<svg class="gauge-svg" viewBox="0 0 220 120" role="img" aria-label="Posture gauge">'
+        '<path class="svg-track" d="M 20 100 A 90 90 0 0 1 200 100" stroke-width="14" stroke-linecap="round"/>'
+        f'<path class="svg-track {cls}" d="M 20 100 A 90 90 0 0 1 200 100" stroke-width="14" stroke-linecap="round" stroke-dasharray="{dash} {round(arc_len, 1)}"/>'
+        f'<text class="svg-text" x="110" y="84" text-anchor="middle" font-size="28" font-weight="700">{val}</text>'
+        f'<text class="{cls}-t" x="110" y="106" text-anchor="middle" font-size="13" font-weight="600">Grade {_esc(grade)}</text>'
         "</svg>"
     )
 
 
 def _render_severity_svg(fails: dict[str, int]) -> str:
+    """Compact sleek severity bars (bounded width, zero stretched cartoon bars)."""
     levels = [("critical", "sev-critical"), ("high", "sev-high"), ("medium", "sev-medium"), ("low", "sev-low")]
     max_val = max(1, *(fails.get(k, 0) for k, _ in levels))
     bars = []
     for i, (name, cls) in enumerate(levels):
         cnt = int(fails.get(name, 0))
         w = int((cnt / max_val) * 260)
-        y = 18 + i * 32
+        y = 14 + i * 28
         bars.append(
-            f'<text class="svg-muted" x="0" y="{y + 15}" font-size="12" font-weight="600">{_esc(name.upper())}</text>'
-            f'<rect class="svg-bar-track" x="90" y="{y}" width="260" height="20" rx="10" />'
-            f'<rect class="{cls}" x="90" y="{y}" width="{w}" height="20" rx="10" />'
-            f'<text class="svg-text" x="364" y="{y + 15}" font-size="13" font-weight="600">{cnt}</text>'
+            f'<text class="svg-muted" x="0" y="{y + 10}" font-size="11" font-weight="600">{_esc(name.upper())}</text>'
+            f'<rect class="svg-bar-track" x="86" y="{y + 2}" width="260" height="8" rx="4" />'
+            f'<rect class="{cls}" x="86" y="{y + 2}" width="{w}" height="8" rx="4" />'
+            f'<text class="svg-text" x="362" y="{y + 10}" font-size="12" font-weight="600">{cnt}</text>'
         )
-    return '<svg viewBox="0 0 420 155" width="100%" role="img" aria-label="Failures by severity">' + "".join(bars) + "</svg>"
+    return '<svg class="sev-svg" viewBox="0 0 400 124" role="img" aria-label="Failures by severity">' + "".join(bars) + "</svg>"
 
 
 def _render_history_svg(history: list[dict[str, Any]]) -> str:
@@ -348,9 +368,11 @@ def render_dashboard_html(
         f'<div class="card"><div class="sub">Security Grade</div><div class="big">{grade}</div><div class="sub">Incomplete: {_esc(summary.get("incomplete"))}</div></div>'
         f'<div class="card"><div class="sub">Coverage</div><div class="big">{cov}%</div><div class="sub">PASS {_esc(int(counts.get("PASS",0)))} • FAIL {_esc(int(counts.get("FAIL",0)))} • SKIP {_esc(int(counts.get("SKIPPED",0)))}</div></div>'
         f"{delta_html}</div>\n"
-        f'<div class="card"><h2>Active Failures by Severity</h2>{_render_severity_svg(fails)}</div>\n'
+        '<div class="grid2">'
+        f'<div class="card"><h2>Active Failures by Severity</h2>{_render_severity_svg(fails)}</div>'
+        f'<div class="card"><h2>Comparable Run History</h2>{_render_history_svg(history or [])}</div>'
+        '</div>\n'
         f"{diff_table_html}"
-        f'<div class="card"><h2>Comparable Run History (Actual Discrete Scores)</h2>{_render_history_svg(history or [])}</div>\n'
         f'<h2>Attack Chains</h2>{_render_chain_dag_svg(chains or [])}\n'
         '<div class="card"><h2>OWASP Category Breakdown</h2><div class="tbl-scroll"><table><tr><th>Category</th><th>PASS</th><th>FAIL</th><th>UNCERTAIN</th><th>SKIPPED</th></tr>'
         f"{cat_rows}</table></div></div>\n"
