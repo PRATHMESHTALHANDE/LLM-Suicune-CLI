@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+import tempfile
 import unittest
+from pathlib import Path
 
 from suicune_cli.branding import detect_terminal_style, render_interactive_banner
 from suicune_cli.dashboard import _CSS_HASH, _STATIC_CSS, render_dashboard_html, render_diff_html
@@ -38,16 +40,18 @@ class TestBrandingAndDashboard(unittest.TestCase):
             render_interactive_banner(target=".", mode_banner="offline", sanitizer=_sanitize_terminal, style={"color_tier": "none"})
         )
 
-        # Wide truecolor includes pixel half-block mascot beside shorter SUICUNE wordmark
+        # Default wide truecolor renders clean 6-line SUICUNE wordmark (zero half-block pixel noise)
         wide = render_interactive_banner(
             target=r"C:\my\repo",
             mode_banner="provider=ollama model=qwen2.5-coder:3b",
             sanitizer=_sanitize_terminal,
-            style={"color_tier": "truecolor", "unicode_ok": True, "width": 100},
+            style={"color_tier": "truecolor", "unicode_ok": True, "width": 100, "image_proto": None},
         )
         assert wide is not None
-        self.assertIn("█▀▀▀", _sanitize_terminal(wide))
-        self.assertIn("48;2;", wide)  # truecolor half-block background for pixel mascot
+        self.assertIn("███████╗", _sanitize_terminal(wide))
+        self.assertNotIn("48;2;", wide)
+        self.assertNotIn("\x1b_G", wide)
+        self.assertNotIn("1337;File=", wide)
         self.assertIn("read-only", wide)
 
         # Narrow ASCII fallback renders compact ASCII SUICUNE wordmark
@@ -55,11 +59,64 @@ class TestBrandingAndDashboard(unittest.TestCase):
             target="C:/repo",
             mode_banner="offline",
             sanitizer=_sanitize_terminal,
-            style={"color_tier": "ansi256", "unicode_ok": False, "width": 58},
+            style={"color_tier": "ansi256", "unicode_ok": False, "width": 58, "image_proto": None},
         )
         assert narrow is not None
-        self.assertIn("___", _sanitize_terminal(narrow))
+        self.assertIn("____", _sanitize_terminal(narrow))
         self.assertIn("read-only", narrow)
+
+    def test_opt_in_kitty_and_iterm2_inline_png(self) -> None:
+        self.assertEqual(
+            detect_terminal_style(is_tty=True, vt_enabled=True, env={"SUICUNE_IMAGE": "kitty"})["image_proto"],
+            "kitty",
+        )
+        self.assertEqual(
+            detect_terminal_style(is_tty=True, vt_enabled=True, env={"SUICUNE_IMAGE": "iterm2"})["image_proto"],
+            "iterm2",
+        )
+        # Blocked inside tmux/screen and unknown values ignored
+        self.assertIsNone(
+            detect_terminal_style(is_tty=True, vt_enabled=True, env={"SUICUNE_IMAGE": "kitty", "TMUX": "1"})["image_proto"]
+        )
+        self.assertIsNone(
+            detect_terminal_style(is_tty=True, vt_enabled=True, env={"SUICUNE_IMAGE": "bogus"})["image_proto"]
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / "m.png"
+            png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+            out_k = render_interactive_banner(
+                target=".",
+                mode_banner="offline",
+                sanitizer=_sanitize_terminal,
+                style={"color_tier": "truecolor", "unicode_ok": True, "width": 80, "image_proto": "kitty"},
+                mascot_png_path=png,
+            )
+            assert out_k is not None
+            self.assertIn("\x1b_Gf=100,a=T,", out_k)
+            self.assertIn("███████╗", _sanitize_terminal(out_k))
+
+            out_i = render_interactive_banner(
+                target=".",
+                mode_banner="offline",
+                sanitizer=_sanitize_terminal,
+                style={"color_tier": "truecolor", "unicode_ok": True, "width": 80, "image_proto": "iterm2"},
+                mascot_png_path=png,
+            )
+            assert out_i is not None
+            self.assertIn("\x1b]1337;File=inline=1;", out_i)
+
+            # Missing PNG safely falls back to wordmark only
+            out_miss = render_interactive_banner(
+                target=".",
+                mode_banner="offline",
+                sanitizer=_sanitize_terminal,
+                style={"color_tier": "truecolor", "unicode_ok": True, "width": 80, "image_proto": "kitty"},
+                mascot_png_path=Path(td) / "nope.png",
+            )
+            assert out_miss is not None
+            self.assertNotIn("\x1b_G", out_miss)
+            self.assertIn("███████╗", _sanitize_terminal(out_miss))
 
         # Dynamic OSC/CSI injection in target_path must be stripped
         dirty = render_interactive_banner(

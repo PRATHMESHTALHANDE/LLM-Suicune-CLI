@@ -59,7 +59,7 @@
 
 ## 💬 Interactive Terminal Mode (`suicune interactive`)
 
-Open a read-only interactive security console featuring a **zero-dependency ice-aurora crystalline emblem** and rounded header card (automatically rendered in interactive TTYs, and safely falling back to plain ASCII/text on `cp1252`, `NO_COLOR`, `CI`, or piped runs):
+Open a read-only interactive security console featuring a **zero-dependency gradient `SUICUNE` wordmark** (with optional HD PNG rendering via `SUICUNE_IMAGE=kitty|iterm2` in Kitty, WezTerm, or iTerm2, and clean plain fallback on `cp1252`, `NO_COLOR`, `CI`, or piped runs):
 
 ```powershell
 python -m suicune_cli interactive .              # Uses your configured LLM (Ollama, Gemini, OpenAI, etc.)
