@@ -27,7 +27,7 @@ REAL_COMMANDS = frozenset(
     {
         "scan", "eval", "guard", "chain", "diff", "export", "import", "dashboard",
         "advise", "history", "calibrate", "adaptive", "db", "convert-mm", "serve-ui",
-        "doctor", "setup", "verify", "config", "scan-code", "auto",
+        "doctor", "setup", "verify", "config", "scan-code", "auto", "interactive",
     }
 )
 _SUICUNE_CMD_RE = re.compile(r"\bsuicune\s+([a-z][a-z0-9-]*)")

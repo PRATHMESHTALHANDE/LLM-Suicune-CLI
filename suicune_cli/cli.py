@@ -1,4 +1,4 @@
-"""Unified CLI for LLM-Suicune-CLI (21 subcommands, zero required external deps)."""
+"""Unified CLI for LLM-Suicune-CLI (22 subcommands, zero required external deps)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 
 from suicune_cli.adaptive import run_adaptive_campaign
 from suicune_cli.auto import run_auto_workflow
+from suicune_cli.interactive import run_interactive_session
 from suicune_cli.buffs import STATIC_BUFFS, apply_static_buff
 from suicune_cli.calibration import build_reference_stats, load_calibration_ref, score_with_calibration
 from suicune_cli.campaign_db import (
@@ -410,6 +411,24 @@ def build_parser() -> argparse.ArgumentParser:
     au_p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="medium")
     au_p.add_argument("--out-dir", type=Path, default=Path("suicune_out/auto"))
 
+    # interactive
+    in_p = sub.add_parser("interactive", help="Read-only interactive terminal mode using a closed allowlist of safe actions.")
+    in_p.add_argument("path", type=Path, nargs="?", default=Path("."), help="Target repo folder or file (default: .)")
+    in_p.add_argument("--config", type=Path, default=None, help="Provider config JSON (default: ~/.suicune/provider.json if present)")
+    in_p.add_argument("--provider", choices=sorted(SUPPORTED_PROVIDERS), default=None)
+    in_p.add_argument("--url", default="")
+    in_p.add_argument("--model", default="")
+    in_p.add_argument("--api-key-env", default="")
+    in_p.add_argument("--aws-region", default="")
+    in_p.add_argument("--allow-host", action="append", default=None)
+    in_p.add_argument("--allow-private", action="store_true")
+    in_p.add_argument("--out-dir", type=Path, default=Path("suicune_out/interactive"))
+    in_p.add_argument("--history-dir", type=Path, default=None)
+    in_p.add_argument("--exclude-tests", action="store_true")
+    in_p.add_argument("--no-llm", action="store_true", help="Run offline with deterministic keyword router")
+    in_p.add_argument("--timeout", type=float, default=60.0, help="LLM planner timeout in seconds (default: 60)")
+    in_p.add_argument("-p", "--prompt", default=None, help="Run a single prompt non-interactively and exit")
+
     # verify
     vf = sub.add_parser("verify", help="Verify or generate MANIFEST.sha256.")
     vf.add_argument("--generate", action="store_true")
@@ -516,23 +535,42 @@ def main(argv: list[str] | None = None) -> int:
             thresh = _SEV_RANK[args.fail_on]
             return 1 if any(r["status"] == "FAIL" and _SEV_RANK.get(r["severity"], 0) >= thresh for r in findings) else 0
 
+        def _resolve_provider_config(cli_args: argparse.Namespace) -> dict[str, Any] | None:
+            if cli_args.no_llm:
+                return None
+            if cli_args.provider:
+                return build_provider_config(
+                    provider=cli_args.provider,
+                    url=cli_args.url,
+                    model=cli_args.model,
+                    api_key_env=cli_args.api_key_env,
+                    aws_region=cli_args.aws_region,
+                    allow_hosts=cli_args.allow_host,
+                    allow_private=cli_args.allow_private,
+                )
+            if cli_args.config is not None:
+                if cli_args.config.is_symlink() or not cli_args.config.is_file():
+                    raise ConfigError(f"Provider config not found or symlinked: {cli_args.config}")
+                return load_provider_config(cli_args.config)
+            cpath = default_provider_config_path()
+            return load_provider_config(cpath) if cpath.is_file() else None
+
+        if cmd == "interactive":
+            prov_cfg = _resolve_provider_config(args)
+            return run_interactive_session(
+                base_dir=BASE_DIR,
+                target_path=args.path,
+                out_dir=args.out_dir,
+                provider_cfg=prov_cfg,
+                history_dir=args.history_dir,
+                use_llm=not args.no_llm,
+                exclude_tests=args.exclude_tests,
+                timeout_s=args.timeout,
+                prompt=args.prompt,
+            )
+
         if cmd == "auto":
-            prov_cfg = None
-            if not args.no_llm:
-                if args.provider:
-                    prov_cfg = build_provider_config(
-                        provider=args.provider,
-                        url=args.url,
-                        model=args.model,
-                        api_key_env=args.api_key_env,
-                        aws_region=args.aws_region,
-                        allow_hosts=args.allow_host,
-                        allow_private=args.allow_private,
-                    )
-                else:
-                    cpath = args.config or default_provider_config_path()
-                    if cpath.is_file():
-                        prov_cfg = load_provider_config(cpath)
+            prov_cfg = _resolve_provider_config(args)
             auto_res = run_auto_workflow(
                 base_dir=BASE_DIR,
                 target_path=args.path,
