@@ -17,21 +17,26 @@ _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# 20x12 pixel sprite (rendered as 6 rows of Unicode half-blocks with real 24-bit RGB)
-# Matching leaping pose & colors: teal crest, sweeping violet/purple mane, cyan/blue body, white ribbons.
+# 24x16 pixel mascot (rendered as 8 rows of Unicode half-blocks with real 24-bit RGB)
+# Higher resolution gives a distinct crest, snout, billowing violet mane, slim torso,
+# diamond accents, and four separated leaping legs.
 _MASCOT_PIXELS = (
-    ".....TT.............",
-    "....TCTLLPPPPPP..P..",
-    "....TCVPPPPPPPPPP...",
-    "...WCCVPPPPPPLP.....",
-    "..W.WWCCBCBPB..W....",
-    ".W..WWCCCCCB..W.....",
-    ".....WCCCCCB.W......",
-    "....CB.CC.CCB.......",
-    "...CB..CB..C.B......",
-    "..CB..B....B..B.....",
-    "..B...B.......B.....",
-    "....................",
+    ".......TT...............",
+    "......TCCT...LLLPP......",
+    ".....TC.CT..LPPPPPPPP...",
+    "....TCC..T.VPPPPPPPLPP..",
+    "...WWWC...VPPPPPPPV.P...",
+    "...WWC.C.VVPPPPPPP..P...",
+    "....WCC..CCCCB.PP..W....",
+    ".....WW.CCWCCCB...W.....",
+    ".....WWCCCBCCWCB.W......",
+    "......WCCCB.CCCBW.......",
+    "......CC.CB..CC.B.......",
+    ".....CB..CB...C.CB......",
+    "....CB...B....B..CB.....",
+    "...CB...B.....B...B.....",
+    "...B...B......B.........",
+    "........................",
 )
 
 _MASCOT_PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
@@ -242,15 +247,17 @@ def render_interactive_banner(
     rule_ch = "─" if uni else "-"
 
     lines: list[str] = [""]
-    if uni and width >= 58:
+    if uni and width >= 62:
         mascot = _render_mascot_rows(tier)
         right = [
+            "",
             _colorize_line_gradient(_SUICUNE_WORDMARK[0], tier, 0),
             _colorize_line_gradient(_SUICUNE_WORDMARK[1], tier, 1),
             _colorize_line_gradient(_SUICUNE_WORDMARK[2], tier, 2),
             "",
             f"{fg_col}Security scanner for AI apps{_RESET}",
             f"{dim}read-only  {dot}  zero-dep core{_RESET}",
+            "",
         ]
         for m_row, r_row in zip(mascot, right):
             lines.append(f"  {m_row}  {r_row}")
