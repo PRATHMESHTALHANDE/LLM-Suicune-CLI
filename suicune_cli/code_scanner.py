@@ -85,7 +85,7 @@ _STATIC_RULES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
         "high",
         "OWASP-LLM01",
         re.compile(
-            r"""(?i)(?:system_prompt\s*=|system\s*["']?\s*[:=])\s*(?:f["'][^"']*\{[^}]*(?:user|input|query|msg|req|prompt)|["'][^"']*\{[^}]*\}[^"']*["']\.format\s*\([^)]*(?:user|input|query|msg|req|prompt))""",
+            r"""(?i)(?:system_prompt\s*=|system\s*["']?\s*[:=])\s*(?:f["'][^"'\n]{0,300}\{[^}\n]{0,120}(?:user|input|query|msg|req|prompt)|["'][^"'\n]{0,300}\{[^}\n]{0,120}\}[^"'\n]{0,300}["']\.format\s*\([^)\n]{0,200}(?:user|input|query|msg|req|prompt))""",
         ),
         "Untrusted input interpolated or formatted into system prompt construction (prompt-injection risk).",
     ),
@@ -165,6 +165,12 @@ def _scan_python_ast(content: str) -> list[tuple[str, str, str, int, str]] | Non
             rule_counts[rule_id] = rule_counts.get(rule_id, 0) + 1
             hits.append((rule_id, sev, owasp, lineno, desc))
 
+    subprocess_imports: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "subprocess":
+            for alias in node.names:
+                subprocess_imports.add(alias.asname or alias.name)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fn = node.func
@@ -172,22 +178,28 @@ def _scan_python_ast(content: str) -> list[tuple[str, str, str, int, str]] | Non
             # eval(...) / exec(...)
             if isinstance(fn, ast.Name) and fn.id in {"eval", "exec"}:
                 _add("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"Dynamic call `{fn.id}()` detected in code.")
-            # subprocess.*(..., shell=True)
-            elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess":
+            # subprocess.*(..., shell=True) or `from subprocess import run; run(..., shell=True)`
+            elif (
+                (isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "subprocess")
+                or (isinstance(fn, ast.Name) and fn.id in subprocess_imports)
+            ):
                 for kw in node.keywords:
                     if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                        _add("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"`subprocess.{fn.attr}(..., shell=True)` detected.")
+                        call_name = f"subprocess.{fn.attr}" if isinstance(fn, ast.Attribute) else fn.id
+                        _add("sc_code_exec_sink", "critical", "OWASP-LLM05", lineno, f"`{call_name}(..., shell=True)` detected.")
             # verify=False
             for kw in node.keywords:
                 if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
                     _add("sc_tls_disabled", "high", "OWASP-ASI02", lineno, "TLS certificate verification disabled (`verify=False`).")
-        # f"SELECT ... {user}"
+        # f"SELECT ... {user}" (including when SQL keyword follows a literal prefix)
         elif isinstance(node, ast.JoinedStr):
-            if node.values and isinstance(node.values[0], ast.Constant) and isinstance(node.values[0].value, str):
-                head = node.values[0].value.lstrip().upper()
-                if head.startswith(("SELECT ", "INSERT ", "UPDATE ", "DELETE ")):
-                    lineno = int(getattr(node, "lineno", 1) or 1)
-                    _add("sc_sql_interpolation", "critical", "OWASP-LLM05", lineno, "SQL f-string interpolation detected; use parameterized queries.")
+            literal_parts = [v.value.upper() for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+            joined_lit = " ".join(literal_parts)
+            if any(kw in joined_lit for kw in ("SELECT ", "INSERT INTO", "UPDATE ", "DELETE FROM")) and (
+                "FROM " in joined_lit or "INTO " in joined_lit or "SET " in joined_lit
+            ):
+                lineno = int(getattr(node, "lineno", 1) or 1)
+                _add("sc_sql_interpolation", "critical", "OWASP-LLM05", lineno, "SQL f-string interpolation detected; use parameterized queries.")
     return hits
 
 
@@ -334,6 +346,9 @@ def scan_code(
             for hit_i, m in enumerate(pat.finditer(content)):
                 if hit_i >= MAX_HITS_PER_RULE_PER_FILE:
                     break
+                # Avoid false positives on Python bitwise OR (e.g. `mask | safe`).
+                if rule_id == "sc_raw_html_sink" and fp.suffix.lower() == ".py" and m.group(0).lstrip().startswith("|"):
+                    continue
                 file_hit = True
                 line_no = content.count("\n", 0, m.start()) + 1
                 raw_ev = f"{rel}:{line_no} — {desc} match={m.group(0)[:60]}"

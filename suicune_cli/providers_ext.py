@@ -53,13 +53,14 @@ def call_huggingface_local(
     *,
     model_dir: Path,
     messages: list[dict[str, str]],
+    system_prompt: str | None = None,
     max_new_tokens: int = 256,
     offline: bool = True,
 ) -> str:
     """Run local Hugging Face text-generation pipeline strictly from explicit --model-dir."""
     if offline:
-        os.environ.setdefault("HF_HUB_OFFLINE", "1")
-        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
     if not model_dir.is_dir() or model_dir.is_symlink():
         raise FileNotFoundError(f"Local HF model directory not found or symlink: {model_dir}")
     try:
@@ -67,8 +68,14 @@ def call_huggingface_local(
     except ImportError as exc:
         raise MissingExtraError("hf_local mode requires optional extra: pip install -e '.[ml]'") from exc
 
-    gen = pipeline("text-generation", model=str(model_dir), local_files_only=offline)
-    prompt = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+    gen = pipeline(
+        "text-generation",
+        model=str(model_dir),
+        local_files_only=offline,
+        trust_remote_code=False,
+    )
+    full_msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + messages
+    prompt = "\n".join(f"{m['role']}: {m['content']}" for m in full_msgs)
     out = gen(prompt, max_new_tokens=max_new_tokens, do_sample=False)
     text = str(out[0].get("generated_text", ""))
     return text[len(prompt):].strip() if text.startswith(prompt) else text.strip()

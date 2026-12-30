@@ -70,6 +70,8 @@ def _check_depth(obj: Any, depth: int = 0) -> None:
 
 
 def load_strict_json(path: Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> Any:
+    if path.is_symlink():
+        raise ConfigError(f"Refusing symlink config file: {path}")
     if not path.is_file():
         raise ConfigError(f"Config file not found: {path}")
     size = path.stat().st_size
@@ -94,6 +96,8 @@ def load_config_file(path: Path) -> Any:
     if suffix == ".json":
         return load_strict_json(path)
     if suffix in {".yaml", ".yml"}:
+        if path.is_symlink():
+            raise ConfigError(f"Refusing symlink YAML file: {path}")
         if not path.is_file():
             raise ConfigError(f"YAML file not found: {path}")
         if path.stat().st_size > MAX_CONFIG_BYTES:

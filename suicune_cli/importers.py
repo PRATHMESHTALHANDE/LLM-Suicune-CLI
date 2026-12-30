@@ -37,9 +37,9 @@ def _check_depth(obj: Any, depth: int = 0) -> None:
 
 
 def _open_regular_file_bounded(path: Path) -> int:
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    if path.is_symlink():
+        raise ImportFormatError(f"Refusing symlink: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(str(path), flags)
     except OSError as exc:

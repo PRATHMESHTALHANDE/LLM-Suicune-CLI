@@ -75,7 +75,7 @@ def expand_normalized_variants(
     normalizers: list[str] | None = None,
     *,
     max_depth: int = 2,
-    max_bytes: int = 16384,
+    max_bytes: int = 262_144,
 ) -> list[str]:
     """Generate bounded canonicalized variants before running deterministic detectors."""
     if not text:

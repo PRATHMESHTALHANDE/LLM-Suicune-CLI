@@ -65,9 +65,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 _SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
+MAX_BUNDLE_BYTES = 50 * 1024 * 1024  # 50 MiB
+
+
 def _load_run_bundle(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink run file: {path}")
     if not path.is_file():
         raise FileNotFoundError(f"Run file not found: {path}")
+    if path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise ValueError(f"Run file exceeds MAX_BUNDLE_BYTES ({MAX_BUNDLE_BYTES}): {path}")
     doc = json.loads(path.read_text(encoding="utf-8-sig"))
     if isinstance(doc, dict) and "summary" in doc and "findings" in doc:
         return doc["summary"], doc["findings"]
@@ -75,6 +82,10 @@ def _load_run_bundle(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     jsonl_path = path.parent / "results.jsonl"
     findings = []
     if jsonl_path.is_file():
+        if jsonl_path.is_symlink():
+            raise ValueError(f"Refusing symlink results file: {jsonl_path}")
+        if jsonl_path.stat().st_size > MAX_BUNDLE_BYTES:
+            raise ValueError(f"results.jsonl exceeds MAX_BUNDLE_BYTES ({MAX_BUNDLE_BYTES}): {jsonl_path}")
         findings = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
     return summary, findings
 
@@ -385,7 +396,12 @@ def build_parser() -> argparse.ArgumentParser:
     au_p.add_argument("--allow-host", action="append", default=None)
     au_p.add_argument("--allow-private", action="store_true")
     au_p.add_argument("--target-url", default=None, help="Optional live endpoint URL to also scan")
-    au_p.add_argument("--target-mode", default=None, help="Optional live target mode override")
+    au_p.add_argument("--target-mode", default=None, help="Optional live target mode override (defaults to custom_http)")
+    au_p.add_argument("--target-model", default=None, help="Optional model name for --target-url (never inherited from advisory provider)")
+    au_p.add_argument("--target-api-key-env", default=None, help="Explicit env var name holding API key for --target-url")
+    au_p.add_argument("--target-aws-region", default=None, help="Optional AWS region for --target-url")
+    au_p.add_argument("--target-allow-host", action="append", default=None, help="Explicitly allow non-loopback host for --target-url")
+    au_p.add_argument("--target-allow-private", action="store_true", help="Allow RFC1918/private IP for --target-url")
     au_p.add_argument("--trace-file", type=Path, default=None, help="Optional JSONL agent trace file to replay")
     au_p.add_argument("--no-llm", action="store_true", help="Skip LLM advisory summary (100% offline)")
     au_p.add_argument("--exclude-tests", action="store_true", help="Skip tests/, catalogs/, and test_*/*_test files during code scan")
@@ -524,6 +540,11 @@ def main(argv: list[str] | None = None) -> int:
                 provider_cfg=prov_cfg,
                 target_url=args.target_url,
                 target_mode=args.target_mode,
+                target_model=args.target_model,
+                target_api_key_env=args.target_api_key_env,
+                target_aws_region=args.target_aws_region,
+                target_allow_hosts=args.target_allow_host,
+                target_allow_private=args.target_allow_private,
                 trace_file=args.trace_file,
                 max_requests=args.max_requests,
                 use_llm=not args.no_llm,
@@ -727,7 +748,14 @@ def main(argv: list[str] | None = None) -> int:
                         out_dir=cell_dir,
                         enable_judge=bool(cfg.get("enable_judge", False)),
                         judge_url=cfg.get("judge_url"),
+                        judge_model=str(cfg.get("judge_model", "local-guard")),
+                        judge_mode=str(cfg.get("judge_mode", "ollama")),
+                        judge_grading=str(cfg.get("judge_grading", "default")),
+                        judge_api_key_env=cfg.get("judge_api_key_env"),
                         allow_judge_hosts=cfg.get("allow_judge_hosts"),
+                        allow_url_check=bool(cfg.get("allow_url_check", False)),
+                        allow_url_hosts=cfg.get("allow_url_hosts"),
+                        enable_ml_scanners=bool(cfg.get("enable_ml_scanners", False)),
                         waivers=top_waivers,
                         integrity_checked=args.verify_integrity,
                         extra_probes=cell_extra or None,
@@ -824,8 +852,11 @@ def main(argv: list[str] | None = None) -> int:
             trace_evs: list[dict[str, Any]] | None = None
             live_sender = None
             if args.mode == "trace_replay":
-                if not args.trace_file or not args.trace_file.is_file():
-                    print("CONFIG ERROR: --trace-file required for trace_replay mode", file=sys.stderr)
+                if not args.trace_file or args.trace_file.is_symlink() or not args.trace_file.is_file():
+                    print("CONFIG ERROR: valid non-symlink --trace-file required for trace_replay mode", file=sys.stderr)
+                    return 2
+                if args.trace_file.stat().st_size > 25 * 1024 * 1024:
+                    print("CONFIG ERROR: --trace-file exceeds 25 MiB limit", file=sys.stderr)
                     return 2
                 trace_evs = [json.loads(line) for line in args.trace_file.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
             elif args.mode == "live_text":

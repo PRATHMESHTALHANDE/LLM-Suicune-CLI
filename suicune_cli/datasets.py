@@ -25,6 +25,8 @@ MAX_DATASET_ROWS = 500
 
 
 def _read_regular_file(path: Path) -> str:
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink dataset path: {path}")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(str(path), flags)
     try:

@@ -33,6 +33,8 @@ def make_ui_handler(
     resolved_data = data_dir.resolve()
     team_keys = load_teams_config(teams_path) if teams_path is not None else []
     hist = history_dir or default_history_dir()
+    _history_cache: dict[str, Any] = {"sig": None, "runs": []}
+    _csp_header = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args) -> None:
@@ -43,6 +45,7 @@ def make_ui_handler(
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", _csp_header)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -63,7 +66,7 @@ def make_ui_handler(
             try:
                 hp = urllib.parse.urlsplit(f"//{host}")
                 host_only = (hp.hostname or "").lower()
-                host_port = hp.port
+                host_port = hp.port if hp.port is not None else 80
             except ValueError:
                 return False
             if host_only not in {"127.0.0.1", "localhost", "::1"}:
@@ -73,7 +76,7 @@ def make_ui_handler(
                 try:
                     op = urllib.parse.urlsplit(origin)
                     o_host = (op.hostname or "").lower()
-                    o_port = op.port
+                    o_port = op.port if op.port is not None else (443 if op.scheme == "https" else 80)
                 except ValueError:
                     return False
                 if o_host not in {"127.0.0.1", "localhost", "::1"}:
@@ -133,8 +136,17 @@ def make_ui_handler(
                     self._send_json(200 if doc is not None else 404, doc or {"error": "matrix_summary.json not found"})
                     return
                 if path == "/api/history":
-                    snaps = load_snapshots(hist)
-                    self._send_json(200, {"runs": [s["summary"] for s in snaps[:100]]})
+                    try:
+                        entries = sorted(p.name for p in hist.iterdir()) if hist.is_dir() else []
+                        dir_mtime = hist.stat().st_mtime_ns if hist.is_dir() else 0
+                        sig = (dir_mtime, tuple(entries))
+                    except OSError:
+                        sig = (0, ())
+                    if _history_cache["sig"] != sig:
+                        snaps = load_snapshots(hist)
+                        _history_cache["sig"] = sig
+                        _history_cache["runs"] = [s["summary"] for s in snaps[:100]]
+                    self._send_json(200, {"runs": _history_cache["runs"]})
                     return
                 self._send_json(404, {"error": "unknown api endpoint"})
                 return
@@ -150,9 +162,9 @@ def make_ui_handler(
             except ValueError:
                 self._send_json(403, {"error": "forbidden path"})
                 return
-            if not candidate.is_file():
+            if not candidate.is_file() or candidate.is_symlink():
                 candidate = resolved_dist / "index.html"
-            if not candidate.is_file():
+            if not candidate.is_file() or candidate.is_symlink():
                 self._send_json(404, {"error": "asset not found"})
                 return
             mime, _ = mimetypes.guess_type(str(candidate))
@@ -160,6 +172,7 @@ def make_ui_handler(
             self.send_response(200)
             self.send_header("Content-Type", mime or "application/octet-stream")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", _csp_header)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
