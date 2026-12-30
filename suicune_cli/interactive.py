@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from suicune_cli.auto import _flag_unknown_cli_commands
-from suicune_cli.branding import detect_terminal_style, format_styled_block, render_interactive_banner, styled_prompt
+from suicune_cli.branding import detect_terminal_style, format_styled_block, play_startup_animation, render_interactive_banner, styled_prompt
 from suicune_cli.code_scanner import SKIP_DIRS, scan_code as _run_code_scan
 from suicune_cli.config import ConfigError, LoadedCatalogs, load_catalogs
 from suicune_cli.dashboard import write_dashboard
@@ -871,20 +871,29 @@ def run_interactive_session(
     else:
         mode_banner = "offline (keyword router; no provider configured)"
 
-    tty_style: dict[str, Any] = {"color_tier": "none", "unicode_ok": False, "width": 80}
-    styled_banner: str | None = None
+    tty_style: dict[str, Any] = {"color_tier": "none", "unicode_ok": False, "width": 80, "image_proto": None}
+    pretty = False
     if output_fn is print and prompt is None:
         tty_style = detect_terminal_style()
-        styled_banner = render_interactive_banner(
+        ran_anim = play_startup_animation(
             target=str(target_path),
             mode_banner=mode_banner,
             sanitizer=_sanitize_terminal,
             style=tty_style,
         )
-    pretty = styled_banner is not None
-    if styled_banner is not None:
-        print(styled_banner)
-    else:
+        if ran_anim:
+            pretty = True
+        else:
+            styled_banner = render_interactive_banner(
+                target=str(target_path),
+                mode_banner=mode_banner,
+                sanitizer=_sanitize_terminal,
+                style=tty_style,
+            )
+            if styled_banner is not None:
+                pretty = True
+                print(styled_banner)
+    if not pretty:
         _emit(f"LLM-Suicune-CLI Interactive Mode (read-only) | target={target_path} | {mode_banner}")
         _emit("Type 'help' for examples or 'quit' to exit.")
 

@@ -1,15 +1,14 @@
-"""Zero-dependency TTY branding: opt-in HD PNG (Kitty/iTerm2) + crisp gradient SUICUNE wordmark.
+"""Zero-dependency TTY branding: animated 42x28 mascot, opt-in HD PNG (Kitty/iTerm2), and SUICUNE wordmark.
 
 Pure stdlib (`dependencies = []`), strictly TTY-gated, respects `NO_COLOR`, `CI`,
-`TERM=dumb`, legacy Windows VT mode, `cp1252` (ASCII fallback), and narrow
-terminals. Dynamic slots are always sanitized before embedding inside trusted
-static ANSI strings.
+`TERM=dumb`, `SUICUNE_NO_ANIM`, legacy Windows VT mode (64-bit safe `wintypes`),
+`cp1252` (ASCII fallback), and narrow terminals. Dynamic slots are always
+sanitized before embedding inside trusted static ANSI strings.
 
-Opt-in inline HD image rendering:
-  SUICUNE_IMAGE=kitty   -> Kitty Graphics Protocol (raw PNG bytes via base64)
-  SUICUNE_IMAGE=iterm2  -> iTerm2 / WezTerm inline image protocol (OSC 1337)
-Falls back automatically to the crisp 6-line gradient SUICUNE wordmark when
-unset, inside tmux/screen, or when the asset is missing/oversized/symlinked.
+Environment variables:
+  SUICUNE_NO_ANIM=1     Skip the ~0.45s slide-in animation (instant static banner)
+  SUICUNE_IMAGE=kitty   Opt-in Kitty Graphics Protocol inline PNG (assets/suicune_mascot.png)
+  SUICUNE_IMAGE=iterm2  Opt-in iTerm2 / WezTerm inline PNG (OSC 1337)
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import base64
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -28,22 +28,71 @@ _DIM = "\x1b[2m"
 _MAX_PNG_BYTES = 2 * 1024 * 1024  # 2 MiB hard cap
 _KITTY_CHUNK_SIZE = 4096
 
-# Crisp 6-line Unicode block wordmark (57 cols) with horizontal ice-aurora gradient
+# 42x28 pixel mascot (rendered as 14 rows of Unicode half-blocks with real 24-bit RGB).
+# Baked from assets/suicune_mascot.png using corner flood-fill masking & median-cut quantization.
+_MASCOT_PIXELS = (
+    ".........A................................",
+    ".......BCD................................",
+    "......EDFG.HHH............II..............",
+    ".....CJDJKHHHHHH........HHIIIII...........",
+    ".....JJJKIKKKKIIIIK....HHIIIIKKII.........",
+    "....ADEJLMKKIIIIIIIHHHHIIIKK....KK........",
+    "...NFFDEJJKKKKKIIIHHHHIIIKKK..............",
+    "...FMMMEMMMAKKKKKIIIIIIIKKKK..............",
+    "...MMEBNEEEEEEKKKKIIIIKKKK................",
+    "..NBBOOOPMAEECCIKKKKKKKKK..OBNDECFNOOOP...",
+    ".LOOOOOPNMECCECEMKKKKKK..OOL..SNLA........",
+    "..PP..NPNEEECCEAAMJGG...OOS.SLP...A.......",
+    ".......NBBEEEEEEEEMAEECOOAJANCECC.........",
+    ".......NOOPEECCEEEEECNONMMEEEMACCCCE....OP",
+    ".......POOBMNCEEEENNPNAMEEEECEJJMEECNOOOP.",
+    ".......POOPENCEEEEEEAMEEAEEECCJ.JMMMAPBP..",
+    "........POPNCCEEEEEEEEAJMEEEECJ..JJJMNN...",
+    "........DPPNCEEAJAEECNNNMECEECM.....JJ....",
+    "......MMJJLNEEEMLNPBPP.JJJCEEEEM..........",
+    "....AMMJJJGNCEEMPPNN....GGGECEECEAD.......",
+    "...EJGG...CCCEAJ.........JJJMAAEEEC.......",
+    ".MMJ....CCCAMJJ...........JJGJGG..EE......",
+    "JAJ....CCMJ...................JJ...EE.....",
+    "......NCJ......................JJ...CE....",
+    ".....NBD........................M...ACM...",
+    "....ACA.........................JM........",
+    ".....D...........................JJ.......",
+    "..........................................",
+)
+
+_MASCOT_PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
+    "A": ((93, 172, 212), 110),
+    "B": ((173, 241, 245), 159),
+    "C": ((115, 204, 232), 117),
+    "D": ((75, 160, 177), 73),
+    "E": ((96, 187, 221), 116),
+    "F": ((80, 210, 232), 117),
+    "G": ((65, 105, 157), 67),
+    "H": ((174, 142, 217), 146),
+    "I": ((136, 105, 193), 140),
+    "J": ((59, 130, 175), 73),
+    "K": ((95, 79, 161), 103),
+    "L": ((126, 154, 189), 110),
+    "M": ((78, 161, 212), 110),
+    "N": ((141, 203, 224), 152),
+    "O": ((236, 248, 249), 231),
+    "P": ((178, 211, 223), 152),
+    "S": ((62, 50, 110), 60),
+}
+
+# Shorter crisp Unicode block wordmark (34 cols) sitting beside the mascot
 _SUICUNE_WORDMARK = (
-    "███████╗██╗   ██╗██╗ ██████╗██╗   ██╗███╗   ██╗███████╗",
-    "██╔════╝██║   ██║██║██╔════╝██║   ██║████╗  ██║██╔════╝",
-    "███████╗██║   ██║██║██║     ██║   ██║██╔██╗ ██║█████╗  ",
-    "╚════██║██║   ██║██║██║     ██║   ██║██║╚██╗██║██╔══╝  ",
-    "███████║╚██████╔╝██║╚██████╗╚██████╔╝██║ ╚████║███████╗",
-    "╚══════╝ ╚═════╝ ╚═╝ ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝",
+    "█▀▀▀ █  █ ▀█▀ █▀▀▀ █  █ █▄  █ █▀▀▀",
+    "▀▀▀█ █  █  █  █    █  █ █ █ █ █▀▀ ",
+    "▀▀▀▀ ▀▀▀▀ ▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀▀ ▀▀▀▀",
 )
 
 _ASCII_WORDMARK = (
-    " ____  _   _ ___ ____ _   _ _   _ _____ ",
-    "/ ___|| | | |_ _/ ___| | | | \\ | | ____|",
-    "\\___ \\| | | || | |   | | | |  \\| |  _|  ",
-    " ___) | |_| || | |___| |_| | |\\  | |___ ",
-    "|____/ \\___/|___\\____|\\___/|_| \\_|_____|",
+    " ___ _  _ ___ ___ _  _ _  _ ___ ",
+    "/ __| || |_ _/ __| || | \\| | __|",
+    "\\__ \\ \\/ /| | (__| \\/ | .` | _| ",
+    "|___/\\__/|___\\___|\\__/|_|\\_|___|",
 )
 
 # Smooth horizontal ice-aurora gradient stops (teal -> sky -> indigo -> violet)
@@ -63,17 +112,25 @@ def default_mascot_png_path() -> Path:
 
 
 def _enable_windows_vt() -> bool:
-    """Attempt to enable ENABLE_VIRTUAL_TERMINAL_PROCESSING on Windows stdout."""
+    """Enable ENABLE_VIRTUAL_TERMINAL_PROCESSING on Windows stdout (64-bit safe wintypes)."""
     if os.name != "nt":
         return True
     try:
         import ctypes
+        from ctypes import wintypes
 
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
-        if handle in (0, -1):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetStdHandle.argtypes = (wintypes.DWORD,)
+        kernel32.GetStdHandle.restype = wintypes.HANDLE
+        kernel32.GetConsoleMode.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.GetConsoleMode.restype = wintypes.BOOL
+        kernel32.SetConsoleMode.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel32.SetConsoleMode.restype = wintypes.BOOL
+
+        handle = kernel32.GetStdHandle(wintypes.DWORD(-11))
+        if not handle or handle == wintypes.HANDLE(-1).value:
             return False
-        mode = ctypes.c_uint32()
+        mode = wintypes.DWORD()
         if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
             return False
         if mode.value & 0x0004:
@@ -86,7 +143,7 @@ def _enable_windows_vt() -> bool:
 def _probe_unicode(stream: Any) -> bool:
     enc = getattr(stream, "encoding", None) or "utf-8"
     try:
-        "█╔╗╚╝═║─•›●".encode(enc, errors="strict")
+        "█▀▄─•›●".encode(enc, errors="strict")
         return True
     except (LookupError, UnicodeEncodeError):
         return False
@@ -178,6 +235,39 @@ def _fg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
     return ""
 
 
+def _bg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
+    if tier == "truecolor":
+        return f"\x1b[48;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
+    if tier == "ansi256":
+        return f"\x1b[48;5;{c256}m"
+    return ""
+
+
+def _render_mascot_rows(tier: str) -> list[str]:
+    """Render 42x28 pixel mascot into 14 lines of crisp Unicode half-blocks."""
+    rows: list[str] = []
+    for y in range(0, len(_MASCOT_PIXELS), 2):
+        top_line = _MASCOT_PIXELS[y]
+        bot_line = _MASCOT_PIXELS[y + 1]
+        parts: list[str] = []
+        for x in range(len(top_line)):
+            t_ch, b_ch = top_line[x], bot_line[x]
+            if t_ch == "." and b_ch == ".":
+                parts.append(" ")
+            elif b_ch == ".":
+                rgb, c256 = _MASCOT_PALETTE[t_ch]
+                parts.append(f"{_fg(rgb, c256, tier)}▀{_RESET}")
+            elif t_ch == ".":
+                rgb, c256 = _MASCOT_PALETTE[b_ch]
+                parts.append(f"{_fg(rgb, c256, tier)}▄{_RESET}")
+            else:
+                trgb, tc256 = _MASCOT_PALETTE[t_ch]
+                brgb, bc256 = _MASCOT_PALETTE[b_ch]
+                parts.append(f"{_fg(trgb, tc256, tier)}{_bg(brgb, bc256, tier)}▀{_RESET}")
+        rows.append("".join(parts))
+    return rows
+
+
 def _lerp_rgb(t: float) -> tuple[int, int, int]:
     t = max(0.0, min(1.0, t))
     segs = len(_GRADIENT_STOPS) - 1
@@ -214,6 +304,40 @@ def _truncate(text: str, max_len: int) -> str:
     return text[: max_len - 3] + "..."
 
 
+def _footer_lines(safe_target: str, safe_mode: str, style: dict[str, Any]) -> list[str]:
+    tier = str(style.get("color_tier", "none"))
+    uni = bool(style.get("unicode_ok", False))
+    width = max(20, int(style.get("width", 100)))
+    accent = _fg((45, 212, 191), 44, tier)
+    fg_col = _fg((226, 232, 240), 253, tier)
+    dim = _DIM + _fg((148, 163, 184), 245, tier)
+    dot = "•" if uni else "|"
+    arrow = "›" if uni else ">"
+    rule_ch = "─" if uni else "-"
+    max_txt = max(24, min(68, width - 4))
+    return [
+        f"  {dim}{rule_ch * min(68, max_txt)}{_RESET}",
+        f"  {dim}Target :{_RESET} {fg_col}{_truncate(safe_target, max_txt - 9)}{_RESET}",
+        f"  {dim}Engine :{_RESET} {fg_col}{_truncate(safe_mode, max_txt - 9)}{_RESET}",
+        "",
+        f"  {accent}{arrow}{_RESET} {dim}Try: scan <path>  {dot}  what is safe?  {dot}  help  {dot}  quit{_RESET}",
+    ]
+
+
+def _right_wordmark_lines(tier: str, uni: bool) -> list[str]:
+    fg_col = _fg((226, 232, 240), 253, tier)
+    dim = _DIM + _fg((148, 163, 184), 245, tier)
+    dot = "•" if uni else "|"
+    return [
+        _colorize_line_gradient(_SUICUNE_WORDMARK[0], tier, 0),
+        _colorize_line_gradient(_SUICUNE_WORDMARK[1], tier, 1),
+        _colorize_line_gradient(_SUICUNE_WORDMARK[2], tier, 2),
+        "",
+        f"{fg_col}Security scanner for AI apps{_RESET}",
+        f"{dim}read-only  {dot}  zero-dep core{_RESET}",
+    ]
+
+
 def render_interactive_banner(
     *,
     target: str,
@@ -222,7 +346,7 @@ def render_interactive_banner(
     style: dict[str, Any],
     mascot_png_path: Path | None = None,
 ) -> str | None:
-    """Render opt-in HD PNG (Kitty/iTerm2) + crisp gradient SUICUNE wordmark fallback."""
+    """Render opt-in HD PNG (Kitty/iTerm2), default 42x28 wolf + SUICUNE wordmark, or safe fallback."""
     tier = str(style.get("color_tier", "none"))
     if tier == "none":
         return None
@@ -232,46 +356,105 @@ def render_interactive_banner(
 
     safe_target = sanitizer(target).replace("\n", " ").strip()
     safe_mode = sanitizer(mode_banner).replace("\n", " ").strip()
-
-    accent = _fg((45, 212, 191), 44, tier)
     fg_col = _fg((226, 232, 240), 253, tier)
     dim = _DIM + _fg((148, 163, 184), 245, tier)
     dot = "•" if uni else "|"
-    arrow = "›" if uni else ">"
-    rule_ch = "─" if uni else "-"
 
     lines: list[str] = [""]
-
-    # Opt-in HD PNG rendering for Kitty / WezTerm / iTerm2
+    rendered_hd = False
     if img_proto in {"kitty", "iterm2"}:
         png_data = _load_safe_png_bytes(mascot_png_path or default_mascot_png_path())
         if png_data is not None:
             lines.append("  " + _encode_inline_image(img_proto, png_data, cols=24, rows=10))
             lines.append("")
+            for i, row in enumerate(_SUICUNE_WORDMARK):
+                lines.append("  " + _colorize_line_gradient(row, tier, i))
+            lines.append(f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only{_RESET}")
+            rendered_hd = True
 
-    # Option 2 clean default: crisp 6-line gradient SUICUNE wordmark (zero pixel blocks)
-    if uni and width >= 60:
-        for i, row in enumerate(_SUICUNE_WORDMARK):
-            lines.append("  " + _colorize_line_gradient(row, tier, i))
-    elif width >= 44:
-        for i, row in enumerate(_ASCII_WORDMARK):
-            lines.append("  " + _colorize_line_gradient(row, tier, i))
-    else:
-        lines.append(f"  {_BOLD}{_fg((56, 189, 248), 39, tier)}SUICUNE{_RESET}")
+    if not rendered_hd:
+        # 2 (margin) + 42 (mascot) + 2 (gap) + 34 (wordmark) = 80 cols minimum
+        if uni and width >= 80:
+            mascot = _render_mascot_rows(tier)
+            right = _right_wordmark_lines(tier, uni)
+            top_pad = max(0, (len(mascot) - len(right)) // 2)
+            padded_right = [""] * top_pad + right + [""] * max(0, len(mascot) - top_pad - len(right))
+            for m_row, r_row in zip(mascot, padded_right):
+                lines.append(f"  {m_row}  {r_row}")
+        elif uni and width >= 40:
+            for i, row in enumerate(_SUICUNE_WORDMARK):
+                lines.append("  " + _colorize_line_gradient(row, tier, i))
+            lines.append(f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only{_RESET}")
+        elif width >= 40:
+            for i, row in enumerate(_ASCII_WORDMARK):
+                lines.append("  " + _colorize_line_gradient(row, tier, i))
+            lines.append(f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only{_RESET}")
+        else:
+            lines.append(f"  {_BOLD}{_fg((56, 189, 248), 39, tier)}SUICUNE{_RESET}")
 
-    max_txt = max(24, min(62, width - 4))
-    lines.extend(
-        [
-            "",
-            f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only  {dot}  zero-dep core{_RESET}",
-            f"  {dim}{rule_ch * min(55, max_txt)}{_RESET}",
-            f"  {dim}Target :{_RESET} {fg_col}{_truncate(safe_target, max_txt - 9)}{_RESET}",
-            f"  {dim}Engine :{_RESET} {fg_col}{_truncate(safe_mode, max_txt - 9)}{_RESET}",
-            "",
-            f"  {accent}{arrow}{_RESET} {dim}Try: scan <path>  {dot}  what is safe?  {dot}  help  {dot}  quit{_RESET}",
-        ]
-    )
+    lines.extend(_footer_lines(safe_target, safe_mode, style))
     return "\n".join(lines)
+
+
+def play_startup_animation(
+    *,
+    target: str,
+    mode_banner: str,
+    sanitizer: Callable[[str], str],
+    style: dict[str, Any],
+    env: Mapping[str, str] | None = None,
+    write_fn: Callable[[str], Any] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Play a ~0.45s slide-in of the 42x28 mascot into its resting spot beside SUICUNE.
+
+    Returns True if the animation ran, False if skipped (falls back to static banner).
+    Always restores cursor visibility in `finally`.
+    """
+    eff_env = os.environ if env is None else env
+    no_anim = str(eff_env.get("SUICUNE_NO_ANIM", "")).strip().lower() in {"1", "true", "yes"}
+    tier = str(style.get("color_tier", "none"))
+    uni = bool(style.get("unicode_ok", False))
+    width = int(style.get("width", 0))
+    if no_anim or tier == "none" or not uni or width < 80 or style.get("image_proto") in {"kitty", "iterm2"}:
+        return False
+
+    def _default_write(s: str) -> None:
+        sys.stdout.write(s)
+        sys.stdout.flush()
+
+    writer = _default_write if write_fn is None else write_fn
+    mascot = _render_mascot_rows(tier)
+    safe_target = sanitizer(target).replace("\n", " ").strip()
+    safe_mode = sanitizer(mode_banner).replace("\n", " ").strip()
+    right = _right_wordmark_lines(tier, uni)
+    top_pad = max(0, (len(mascot) - len(right)) // 2)
+    padded_right = [""] * top_pad + right + [""] * max(0, len(mascot) - top_pad - len(right))
+
+    # Smooth right-to-left bounding offsets settling at col 2
+    max_shift = max(0, min(18, width - 80))
+    offsets = [max_shift, int(max_shift * 0.6), int(max_shift * 0.3), max(1, int(max_shift * 0.1)), 0] if max_shift >= 4 else [6, 4, 2, 1, 0]
+    height = len(mascot)
+
+    writer("\x1b[?25l\n")  # hide cursor
+    try:
+        for idx, shift in enumerate(offsets):
+            if idx > 0:
+                writer(f"\x1b[{height}F")
+            pad = " " * (2 + shift)
+            for row in mascot:
+                writer(f"\x1b[2K{pad}{row}\n")
+            if shift > 0:
+                sleep_fn(0.055)
+        # Final resting composite: 42x28 mascot + centered SUICUNE wordmark + footer
+        writer(f"\x1b[{height}F")
+        for m_row, r_row in zip(mascot, padded_right):
+            writer(f"\x1b[2K  {m_row}  {r_row}\n")
+        for fl in _footer_lines(safe_target, safe_mode, style):
+            writer(fl + "\n")
+    finally:
+        writer("\x1b[?25h")  # always restore cursor
+    return True
 
 
 def format_styled_block(
@@ -332,6 +515,6 @@ def styled_prompt(style: dict[str, Any]) -> str:
     arrow = "›" if uni else ">"
     accent = _fg((45, 212, 191), 44, tier)
     dim = _DIM + _fg((148, 163, 184), 245, tier)
-    width = max(32, min(56, int(style.get("width", 72)) - 4))
+    width = max(32, min(68, int(style.get("width", 72)) - 4))
     rule = ("─" if uni else "-") * width
     return f"\n{dim}  {rule}{_RESET}\n  {accent}{_BOLD}suicune {arrow}{_RESET} "
