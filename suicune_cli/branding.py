@@ -1,8 +1,9 @@
-"""Zero-dependency TTY branding: Daytona-style ASCII silhouette & minimalist console header.
+"""Zero-dependency TTY branding: gradient SUICUNE wordmark & Antigravity-style console blocks.
 
 Pure stdlib (`dependencies = []`), strictly TTY-gated, respects `NO_COLOR`, `CI`,
-`TERM=dumb`, legacy Windows VT mode, and narrow terminals. Dynamic slots are
-always sanitized before embedding inside trusted static ANSI strings.
+`TERM=dumb`, legacy Windows VT mode, `cp1252` (ASCII fallback), and narrow
+terminals. Dynamic slots are always sanitized before embedding inside trusted
+static ANSI strings.
 """
 
 from __future__ import annotations
@@ -16,49 +17,34 @@ _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# Pure-ASCII density-ramp silhouette derived from assets/banner.jpg (17 lines x 40 cols).
-_SUICUNE_ASCII = (
-    "...:::---===+*#+:----*+==-----::::--:   ",
-    ":--==++*#%%@@@#-+#*=:*@@%%##*+++ :+-:::. ",
-    "++++**#%#*++-:.:*@*--%@@@%%##*+=-:-+=--: ",
-    "*%%%%@#==++:--   .++%%%@@@@@@@%=-=  =#++ ",
-    "  +%@+.+*= :+    +:.  .:--=+==-=#+   +%. ",
-    "    : +=   *    -:     ....::::-=+.  **  ",
-    "     -:   :=     *:    -. ..  ..::---:   ",
-    "     =   -++     :+- .  .-+----=:        ",
-    "      :  =*+-:    =  -    *- .           ",
-    "           =.:=- +=  . -   %             ",
-    "           :- =- *+ =+. -: =+            ",
-    "            =.=  .#.-*    -==-           ",
-    "        .::--.*=+=*=+*+===-++=.          ",
-    "     .:-==+*-+#*=:=+==#+***+*===:.       ",
-    "     .:-=+*#-%%%*-+++**+=====*-+-:.      ",
-    "      .-+#%++@%%@##=%%#+-=-+##-**-:      ",
-    "      :-%%#+@%%%%%*+%%#-:-=*%%#%%+-:     ",
+# Crisp 6-line Unicode block wordmark (57 cols) with ice-aurora gradient
+_SUICUNE_WORDMARK = (
+    "███████╗██╗   ██╗██╗ ██████╗██╗   ██╗███╗   ██╗███████╗",
+    "██╔════╝██║   ██║██║██╔════╝██║   ██║████╗  ██║██╔════╝",
+    "███████╗██║   ██║██║██║     ██║   ██║██╔██╗ ██║█████╗  ",
+    "╚════██║██║   ██║██║██║     ██║   ██║██║╚██╗██║██╔══╝  ",
+    "███████║╚██████╔╝██║╚██████╗╚██████╔╝██║ ╚████║███████╗",
+    "╚══════╝ ╚═════╝ ╚═╝ ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝",
 )
 
-# Subtle cool ice-aurora sweep (cyan -> sky -> indigo -> teal)
-_AURORA_RGB = (
-    (125, 211, 252),
-    (56, 189, 248),
-    (96, 165, 250),
-    (129, 140, 248),
-    (147, 197, 253),
-    (56, 189, 248),
-    (45, 212, 191),
-    (56, 189, 248),
-    (96, 165, 250),
-    (129, 140, 248),
-    (167, 139, 250),
-    (129, 140, 248),
-    (96, 165, 250),
-    (56, 189, 248),
-    (45, 212, 191),
-    (56, 189, 248),
-    (125, 211, 252),
+_ASCII_WORDMARK = (
+    " ____  _   _ ___ ____ _   _ _   _ _____ ",
+    "/ ___|| | | |_ _/ ___| | | | \\ | | ____|",
+    "\\___ \\| | | || | |   | | | |  \\| |  _|  ",
+    " ___) | |_| || | |___| |_| | |\\  | |___ ",
+    "|____/ \\___/|___\\____|\\___/|_| \\_|_____|",
 )
 
-_AURORA_256 = (117, 39, 75, 105, 111, 39, 44, 39, 75, 105, 141, 105, 75, 39, 44, 39, 117)
+# Smooth horizontal ice-aurora gradient stops (teal -> sky -> indigo -> violet)
+_GRADIENT_STOPS = (
+    (45, 212, 191),   # teal-400
+    (56, 189, 248),   # sky-400
+    (96, 165, 250),   # blue-400
+    (129, 140, 248),  # indigo-400
+    (167, 139, 250),  # violet-400
+)
+
+_AURORA_256 = (44, 39, 75, 105, 141, 105)
 
 
 def _enable_windows_vt() -> bool:
@@ -85,7 +71,7 @@ def _enable_windows_vt() -> bool:
 def _probe_unicode(stream: Any) -> bool:
     enc = getattr(stream, "encoding", None) or "utf-8"
     try:
-        "─•".encode(enc, errors="strict")
+        "█╔╗╚╝═║─•›●".encode(enc, errors="strict")
         return True
     except (LookupError, UnicodeEncodeError):
         return False
@@ -139,6 +125,34 @@ def _fg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
     return ""
 
 
+def _lerp_rgb(t: float) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    segs = len(_GRADIENT_STOPS) - 1
+    scaled = t * segs
+    idx = min(segs - 1, int(scaled))
+    frac = scaled - idx
+    a, b = _GRADIENT_STOPS[idx], _GRADIENT_STOPS[idx + 1]
+    return (
+        int(a[0] + (b[0] - a[0]) * frac),
+        int(a[1] + (b[1] - a[1]) * frac),
+        int(a[2] + (b[2] - a[2]) * frac),
+    )
+
+
+def _colorize_line_gradient(line: str, tier: str, row_idx: int) -> str:
+    if tier == "truecolor":
+        n = max(1, len(line) - 1)
+        out: list[str] = []
+        for i, ch in enumerate(line):
+            if ch == " ":
+                out.append(" ")
+            else:
+                r, g, b = _lerp_rgb(i / n)
+                out.append(f"\x1b[38;2;{r};{g};{b}m{ch}")
+        return "".join(out) + _RESET
+    return f"{_fg(_GRADIENT_STOPS[row_idx % len(_GRADIENT_STOPS)], _AURORA_256[row_idx % len(_AURORA_256)], tier)}{line}{_RESET}"
+
+
 def _truncate(text: str, max_len: int) -> str:
     if len(text) <= max_len:
         return text
@@ -154,7 +168,7 @@ def render_interactive_banner(
     sanitizer: Callable[[str], str],
     style: dict[str, Any],
 ) -> str | None:
-    """Render minimalist Daytona-style ASCII silhouette + clean typographic column."""
+    """Render crisp gradient SUICUNE wordmark + clean Gemini/Antigravity-style intro."""
     tier = str(style.get("color_tier", "none"))
     if tier == "none":
         return None
@@ -165,52 +179,34 @@ def render_interactive_banner(
     safe_mode = sanitizer(mode_banner).replace("\n", " ").strip()
 
     accent = _fg((45, 212, 191), 44, tier)
-    title_col = _BOLD + _fg((56, 189, 248), 39, tier)
     fg_col = _fg((226, 232, 240), 253, tier)
     dim = _DIM + _fg((148, 163, 184), 245, tier)
-    rule_ch = "─" if uni else "-"
     dot = "•" if uni else "|"
-
-    side_by_side = width >= 84
-    col_max = max(28, min(46, width - (46 if side_by_side else 4)))
-
-    right: list[str] = [
-        "",
-        f"{title_col}LLM-Suicune-CLI{_RESET}",
-        f"{fg_col}Security scanner for AI apps{_RESET}",
-        "",
-        f"{dim}read-only {dot} zero-dep core{_RESET}",
-        f"{dim}{rule_ch * min(34, col_max)}{_RESET}",
-        "",
-        f"{fg_col}{_BOLD}Get started{_RESET}",
-        "",
-        f"{accent}> scan <path>{_RESET}",
-        f"{dim}  scan this repo exclude tests{_RESET}",
-        f"{dim}  what is safe and not safe?{_RESET}",
-        f"{dim}  explain the critical finding{_RESET}",
-        "",
-        f"{dim}target : {_truncate(safe_target, max(12, col_max - 9))}{_RESET}",
-        f"{dim}engine : {_truncate(safe_mode, max(12, col_max - 9))}{_RESET}",
-        f"{dim}type 'help' or 'quit'{_RESET}",
-    ]
-
-    if not side_by_side:
-        compact_art = _SUICUNE_ASCII[:14]
-        art_lines = [
-            f"  {_fg(_AURORA_RGB[i], _AURORA_256[i], tier)}{line.rstrip()}{_RESET}"
-            for i, line in enumerate(compact_art)
-        ]
-        return "\n" + "\n".join(art_lines) + "\n" + "\n".join(line for line in right if line != "") + "\n"
+    arrow = "›" if uni else ">"
+    rule_ch = "─" if uni else "-"
 
     lines: list[str] = [""]
-    total = max(len(_SUICUNE_ASCII), len(right))
-    for i in range(total):
-        art = _SUICUNE_ASCII[i] if i < len(_SUICUNE_ASCII) else " " * 40
-        art = art.ljust(41)
-        art_col = _fg(_AURORA_RGB[i], _AURORA_256[i], tier) if i < len(_AURORA_RGB) else ""
-        r_txt = right[i] if i < len(right) else ""
-        lines.append(f"  {art_col}{art}{_RESET}  {r_txt}")
-    lines.append("")
+    if uni and width >= 60:
+        for i, row in enumerate(_SUICUNE_WORDMARK):
+            lines.append("  " + _colorize_line_gradient(row, tier, i))
+    elif width >= 44:
+        for i, row in enumerate(_ASCII_WORDMARK):
+            lines.append("  " + _colorize_line_gradient(row, tier, i))
+    else:
+        lines.append(f"  {_BOLD}{_fg((56, 189, 248), 39, tier)}LLM-Suicune-CLI{_RESET}")
+
+    max_txt = max(32, min(62, width - 4))
+    lines.extend(
+        [
+            "",
+            f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only  {dot}  zero-dep core{_RESET}",
+            f"  {dim}{rule_ch * min(55, max_txt)}{_RESET}",
+            f"  {dim}Target :{_RESET} {fg_col}{_truncate(safe_target, max_txt - 9)}{_RESET}",
+            f"  {dim}Engine :{_RESET} {fg_col}{_truncate(safe_mode, max_txt - 9)}{_RESET}",
+            "",
+            f"  {accent}{arrow}{_RESET} {dim}Try: scan <path>  {dot}  what is safe?  {dot}  help  {dot}  quit{_RESET}",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -272,6 +268,6 @@ def styled_prompt(style: dict[str, Any]) -> str:
     arrow = "›" if uni else ">"
     accent = _fg((45, 212, 191), 44, tier)
     dim = _DIM + _fg((148, 163, 184), 245, tier)
-    width = max(36, min(68, int(style.get("width", 72)) - 2))
+    width = max(36, min(57, int(style.get("width", 72)) - 4))
     rule = ("─" if uni else "-") * width
-    return f"\n{dim}{rule}{_RESET}\n{accent}{_BOLD}suicune {arrow}{_RESET} "
+    return f"\n{dim}  {rule}{_RESET}\n  {accent}{_BOLD}suicune {arrow}{_RESET} "

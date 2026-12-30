@@ -38,7 +38,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
             render_interactive_banner(target=".", mode_banner="offline", sanitizer=_sanitize_terminal, style={"color_tier": "none"})
         )
 
-        # Wide truecolor includes Daytona-style density-ramp ASCII silhouette + Get started column
+        # Wide truecolor includes crisp Unicode block SUICUNE wordmark
         wide = render_interactive_banner(
             target=r"C:\my\repo",
             mode_banner="provider=ollama model=qwen2.5-coder:3b",
@@ -46,12 +46,11 @@ class TestBrandingAndDashboard(unittest.TestCase):
             style={"color_tier": "truecolor", "unicode_ok": True, "width": 100},
         )
         assert wide is not None
-        self.assertIn("Get started", wide)
-        self.assertIn("@@@", wide)
+        self.assertIn("███████╗", wide)
         self.assertIn("\x1b[38;2;", wide)
         self.assertIn("read-only", wide)
 
-        # Narrow fallback stacks the silhouette cleanly above the text column
+        # Narrow ASCII fallback renders crisp ASCII SUICUNE wordmark
         narrow = render_interactive_banner(
             target="C:/repo",
             mode_banner="offline",
@@ -59,8 +58,8 @@ class TestBrandingAndDashboard(unittest.TestCase):
             style={"color_tier": "ansi256", "unicode_ok": False, "width": 58},
         )
         assert narrow is not None
-        self.assertIn("Get started", narrow)
-        self.assertIn("@@@", narrow)
+        self.assertIn("____", narrow)
+        self.assertIn("read-only", narrow)
 
         # Dynamic OSC/CSI injection in target_path must be stripped
         dirty = render_interactive_banner(
