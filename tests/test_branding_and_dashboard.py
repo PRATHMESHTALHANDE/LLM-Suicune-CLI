@@ -46,7 +46,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
             style={"color_tier": "truecolor", "unicode_ok": True, "width": 100},
         )
         assert wide is not None
-        self.assertIn("███████╗", wide)
+        self.assertIn("███████╗", _sanitize_terminal(wide))
         self.assertIn("\x1b[38;2;", wide)
         self.assertIn("read-only", wide)
 
@@ -58,7 +58,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
             style={"color_tier": "ansi256", "unicode_ok": False, "width": 58},
         )
         assert narrow is not None
-        self.assertIn("____", narrow)
+        self.assertIn("____", _sanitize_terminal(narrow))
         self.assertIn("read-only", narrow)
 
         # Dynamic OSC/CSI injection in target_path must be stripped
