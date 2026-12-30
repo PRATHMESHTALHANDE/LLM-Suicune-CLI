@@ -1,4 +1,4 @@
-"""Zero-dependency TTY branding: gradient SUICUNE wordmark & Antigravity-style console blocks.
+"""Zero-dependency TTY branding: pixel half-block mascot + shorter gradient SUICUNE wordmark.
 
 Pure stdlib (`dependencies = []`), strictly TTY-gated, respects `NO_COLOR`, `CI`,
 `TERM=dumb`, legacy Windows VT mode, `cp1252` (ASCII fallback), and narrow
@@ -17,22 +17,45 @@ _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# Crisp 6-line Unicode block wordmark (57 cols) with ice-aurora gradient
+# 20x12 pixel sprite (rendered as 6 rows of Unicode half-blocks with real 24-bit RGB)
+# Matching leaping pose & colors: teal crest, sweeping violet/purple mane, cyan/blue body, white ribbons.
+_MASCOT_PIXELS = (
+    ".....TT.............",
+    "....TCTLLPPPPPP..P..",
+    "....TCVPPPPPPPPPP...",
+    "...WCCVPPPPPPLP.....",
+    "..W.WWCCBCBPB..W....",
+    ".W..WWCCCCCB..W.....",
+    ".....WCCCCCB.W......",
+    "....CB.CC.CCB.......",
+    "...CB..CB..C.B......",
+    "..CB..B....B..B.....",
+    "..B...B.......B.....",
+    "....................",
+)
+
+_MASCOT_PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
+    "T": ((103, 232, 249), 117),  # crystal crest (cyan-300)
+    "C": ((56, 189, 248), 39),    # body highlight (sky-400)
+    "B": ((2, 132, 199), 32),     # body shadow (sky-600)
+    "W": ((226, 232, 240), 254),  # chest & ribbons (slate-200)
+    "L": ((192, 132, 252), 177),  # mane highlight (purple-400)
+    "P": ((147, 51, 234), 129),   # mane mid (purple-600)
+    "V": ((107, 33, 168), 91),    # mane shadow (purple-800)
+}
+
+# Shorter crisp Unicode block wordmark (41 cols) designed to sit right beside the mascot
 _SUICUNE_WORDMARK = (
-    "███████╗██╗   ██╗██╗ ██████╗██╗   ██╗███╗   ██╗███████╗",
-    "██╔════╝██║   ██║██║██╔════╝██║   ██║████╗  ██║██╔════╝",
-    "███████╗██║   ██║██║██║     ██║   ██║██╔██╗ ██║█████╗  ",
-    "╚════██║██║   ██║██║██║     ██║   ██║██║╚██╗██║██╔══╝  ",
-    "███████║╚██████╔╝██║╚██████╗╚██████╔╝██║ ╚████║███████╗",
-    "╚══════╝ ╚═════╝ ╚═╝ ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚══════╝",
+    "█▀▀▀ █  █ ▀█▀ █▀▀▀ █  █ █▄  █ █▀▀▀",
+    "▀▀▀█ █  █  █  █    █  █ █ █ █ █▀▀ ",
+    "▀▀▀▀ ▀▀▀▀ ▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀▀ ▀▀▀▀",
 )
 
 _ASCII_WORDMARK = (
-    " ____  _   _ ___ ____ _   _ _   _ _____ ",
-    "/ ___|| | | |_ _/ ___| | | | \\ | | ____|",
-    "\\___ \\| | | || | |   | | | |  \\| |  _|  ",
-    " ___) | |_| || | |___| |_| | |\\  | |___ ",
-    "|____/ \\___/|___\\____|\\___/|_| \\_|_____|",
+    " ___ _  _ ___ ___ _  _ _  _ ___ ",
+    "/ __| || |_ _/ __| || | \\| | __|",
+    "\\__ \\ \\/ /| | (__| \\/ | .` | _| ",
+    "|___/\\__/|___\\___|\\__/|_|\\_|___|",
 )
 
 # Smooth horizontal ice-aurora gradient stops (teal -> sky -> indigo -> violet)
@@ -71,7 +94,7 @@ def _enable_windows_vt() -> bool:
 def _probe_unicode(stream: Any) -> bool:
     enc = getattr(stream, "encoding", None) or "utf-8"
     try:
-        "█╔╗╚╝═║─•›●".encode(enc, errors="strict")
+        "█▀▄─•›●".encode(enc, errors="strict")
         return True
     except (LookupError, UnicodeEncodeError):
         return False
@@ -125,6 +148,39 @@ def _fg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
     return ""
 
 
+def _bg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
+    if tier == "truecolor":
+        return f"\x1b[48;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
+    if tier == "ansi256":
+        return f"\x1b[48;5;{c256}m"
+    return ""
+
+
+def _render_mascot_rows(tier: str) -> list[str]:
+    """Render 20x12 pixel mascot into 6 lines of crisp Unicode half-blocks."""
+    rows: list[str] = []
+    for y in range(0, len(_MASCOT_PIXELS), 2):
+        top_line = _MASCOT_PIXELS[y]
+        bot_line = _MASCOT_PIXELS[y + 1]
+        parts: list[str] = []
+        for x in range(len(top_line)):
+            t_ch, b_ch = top_line[x], bot_line[x]
+            if t_ch == "." and b_ch == ".":
+                parts.append(" ")
+            elif b_ch == ".":
+                rgb, c256 = _MASCOT_PALETTE[t_ch]
+                parts.append(f"{_fg(rgb, c256, tier)}▀{_RESET}")
+            elif t_ch == ".":
+                rgb, c256 = _MASCOT_PALETTE[b_ch]
+                parts.append(f"{_fg(rgb, c256, tier)}▄{_RESET}")
+            else:
+                trgb, tc256 = _MASCOT_PALETTE[t_ch]
+                brgb, bc256 = _MASCOT_PALETTE[b_ch]
+                parts.append(f"{_fg(trgb, tc256, tier)}{_bg(brgb, bc256, tier)}▀{_RESET}")
+        rows.append("".join(parts))
+    return rows
+
+
 def _lerp_rgb(t: float) -> tuple[int, int, int]:
     t = max(0.0, min(1.0, t))
     segs = len(_GRADIENT_STOPS) - 1
@@ -168,7 +224,7 @@ def render_interactive_banner(
     sanitizer: Callable[[str], str],
     style: dict[str, Any],
 ) -> str | None:
-    """Render crisp gradient SUICUNE wordmark + clean Gemini/Antigravity-style intro."""
+    """Render pixel half-block mascot right beside the shorter gradient SUICUNE wordmark."""
     tier = str(style.get("color_tier", "none"))
     if tier == "none":
         return None
@@ -186,21 +242,33 @@ def render_interactive_banner(
     rule_ch = "─" if uni else "-"
 
     lines: list[str] = [""]
-    if uni and width >= 60:
+    if uni and width >= 58:
+        mascot = _render_mascot_rows(tier)
+        right = [
+            _colorize_line_gradient(_SUICUNE_WORDMARK[0], tier, 0),
+            _colorize_line_gradient(_SUICUNE_WORDMARK[1], tier, 1),
+            _colorize_line_gradient(_SUICUNE_WORDMARK[2], tier, 2),
+            "",
+            f"{fg_col}Security scanner for AI apps{_RESET}",
+            f"{dim}read-only  {dot}  zero-dep core{_RESET}",
+        ]
+        for m_row, r_row in zip(mascot, right):
+            lines.append(f"  {m_row}  {r_row}")
+    elif uni:
         for i, row in enumerate(_SUICUNE_WORDMARK):
             lines.append("  " + _colorize_line_gradient(row, tier, i))
-    elif width >= 44:
+        lines.append(f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only{_RESET}")
+    elif width >= 40:
         for i, row in enumerate(_ASCII_WORDMARK):
             lines.append("  " + _colorize_line_gradient(row, tier, i))
+        lines.append(f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only{_RESET}")
     else:
-        lines.append(f"  {_BOLD}{_fg((56, 189, 248), 39, tier)}LLM-Suicune-CLI{_RESET}")
+        lines.append(f"  {_BOLD}{_fg((56, 189, 248), 39, tier)}SUICUNE{_RESET}")
 
-    max_txt = max(32, min(62, width - 4))
+    max_txt = max(32, min(60, width - 4))
     lines.extend(
         [
-            "",
-            f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only  {dot}  zero-dep core{_RESET}",
-            f"  {dim}{rule_ch * min(55, max_txt)}{_RESET}",
+            f"  {dim}{rule_ch * min(56, max_txt)}{_RESET}",
             f"  {dim}Target :{_RESET} {fg_col}{_truncate(safe_target, max_txt - 9)}{_RESET}",
             f"  {dim}Engine :{_RESET} {fg_col}{_truncate(safe_mode, max_txt - 9)}{_RESET}",
             "",
@@ -268,6 +336,6 @@ def styled_prompt(style: dict[str, Any]) -> str:
     arrow = "›" if uni else ">"
     accent = _fg((45, 212, 191), 44, tier)
     dim = _DIM + _fg((148, 163, 184), 245, tier)
-    width = max(36, min(57, int(style.get("width", 72)) - 4))
+    width = max(36, min(56, int(style.get("width", 72)) - 4))
     rule = ("─" if uni else "-") * width
     return f"\n{dim}  {rule}{_RESET}\n  {accent}{_BOLD}suicune {arrow}{_RESET} "
