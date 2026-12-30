@@ -51,7 +51,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
         self.assertIn("\x1b[38;2;", wide)
         self.assertIn("read-only", wide)
 
-        # Narrow fallback omits side silhouette and shows clean text column
+        # Narrow fallback stacks the silhouette cleanly above the text column
         narrow = render_interactive_banner(
             target="C:/repo",
             mode_banner="offline",
@@ -60,7 +60,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
         )
         assert narrow is not None
         self.assertIn("Get started", narrow)
-        self.assertNotIn("@@@", narrow)
+        self.assertIn("@@@", narrow)
 
         # Dynamic OSC/CSI injection in target_path must be stripped
         dirty = render_interactive_banner(

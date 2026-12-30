@@ -195,7 +195,12 @@ def render_interactive_banner(
     ]
 
     if not side_by_side:
-        return "\n".join(line for line in right if line != "") + "\n"
+        compact_art = _SUICUNE_ASCII[:14]
+        art_lines = [
+            f"  {_fg(_AURORA_RGB[i], _AURORA_256[i], tier)}{line.rstrip()}{_RESET}"
+            for i, line in enumerate(compact_art)
+        ]
+        return "\n" + "\n".join(art_lines) + "\n" + "\n".join(line for line in right if line != "") + "\n"
 
     lines: list[str] = [""]
     total = max(len(_SUICUNE_ASCII), len(right))
@@ -207,3 +212,66 @@ def render_interactive_banner(
         lines.append(f"  {art_col}{art}{_RESET}  {r_txt}")
     lines.append("")
     return "\n".join(lines)
+
+
+def format_styled_block(
+    *,
+    heading: str,
+    body: str,
+    kind: str,
+    style: dict[str, Any],
+) -> str:
+    """Format a spacious, color-coded terminal response block (TTY-only, zero deps)."""
+    tier = str(style.get("color_tier", "none"))
+    uni = bool(style.get("unicode_ok", False))
+    dot = "●" if uni else "*"
+    accent = _fg((56, 189, 248), 39, tier)
+    teal = _fg((45, 212, 191), 44, tier)
+    red = _fg((251, 113, 133), 204, tier)
+    amber = _fg((251, 191, 36), 215, tier)
+    green = _fg((52, 211, 153), 78, tier)
+    dim = _DIM + _fg((148, 163, 184), 245, tier)
+    body_fg = _fg((226, 232, 240), 253, tier)
+
+    head_col = {
+        "scan": accent,
+        "target": teal,
+        "advisory": _fg((167, 139, 250), 141, tier),
+        "error": red,
+        "ok": green,
+        "warn": amber,
+    }.get(kind, accent)
+
+    out = [f"\n{head_col}{dot} {_BOLD}{heading}{_RESET}"]
+    for raw_ln in (body or "").splitlines():
+        ln = raw_ln.rstrip()
+        if not ln:
+            out.append("")
+            continue
+        if ln.startswith(("CRITICAL", "[CRITICAL]")) or "[CRITICAL]" in ln:
+            out.append(f"  {red}{_BOLD}{ln}{_RESET}")
+        elif "[HIGH]" in ln:
+            out.append(f"  {amber}{_BOLD}{ln}{_RESET}")
+        elif ln.startswith(("Score:", "Latest scan:", "Diff:", "In-session")):
+            out.append(f"  {_BOLD}{body_fg}{ln}{_RESET}")
+        elif ln.startswith(("Scope note:", "Dashboard:", "Previous in-session")):
+            out.append(f"  {dim}{ln}{_RESET}")
+        elif ln.startswith("  Fix:") or ln.startswith("- ") or ln.startswith("  - "):
+            out.append(f"  {teal}{ln}{_RESET}")
+        else:
+            out.append(f"  {body_fg}{ln}{_RESET}")
+    return "\n".join(out)
+
+
+def styled_prompt(style: dict[str, Any]) -> str:
+    """Return a clean, spaced interactive prompt string."""
+    tier = str(style.get("color_tier", "none"))
+    if tier == "none":
+        return "suicune> "
+    uni = bool(style.get("unicode_ok", False))
+    arrow = "›" if uni else ">"
+    accent = _fg((45, 212, 191), 44, tier)
+    dim = _DIM + _fg((148, 163, 184), 245, tier)
+    width = max(36, min(68, int(style.get("width", 72)) - 2))
+    rule = ("─" if uni else "-") * width
+    return f"\n{dim}{rule}{_RESET}\n{accent}{_BOLD}suicune {arrow}{_RESET} "
