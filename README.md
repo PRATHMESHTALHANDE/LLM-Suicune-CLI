@@ -12,18 +12,19 @@
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20core-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img alt="Egress" src="https://img.shields.io/badge/Egress-Zero%20by%20Default-0F766E?style=for-the-badge" />
-  <img alt="Commands" src="https://img.shields.io/badge/Commands-21-0284C7?style=for-the-badge" />
+  <img alt="Commands" src="https://img.shields.io/badge/Commands-22-0284C7?style=for-the-badge" />
   <img alt="Probes" src="https://img.shields.io/badge/Probes-127%20Built--In-1D4ED8?style=for-the-badge" />
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-81%20Passing-15803D?style=for-the-badge" />
+  <img alt="UI" src="https://img.shields.io/badge/Dashboard-Glass%20Zero--JS-0891B2?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-6D28D9?style=for-the-badge" />
 </p>
 
 <p align="center">
   <a href="#-how-it-helps">How It Helps</a> &nbsp;•&nbsp;
+  <a href="#-interactive-terminal-mode">Interactive Mode</a> &nbsp;•&nbsp;
   <a href="#-setup-level-1--level-2">Setup</a> &nbsp;•&nbsp;
   <a href="#-configure-any-llm-provider">LLM Providers</a> &nbsp;•&nbsp;
   <a href="#-real-repo-example-zekrom">Example Output</a> &nbsp;•&nbsp;
-  <a href="#-all-21-commands">Commands</a> &nbsp;•&nbsp;
+  <a href="#-all-22-commands">Commands</a> &nbsp;•&nbsp;
   <a href="#-folder-structure">Folders</a> &nbsp;•&nbsp;
   <a href="#-safety--limits">Safety &amp; Limits</a>
 </p>
@@ -56,6 +57,30 @@
 
 ---
 
+## 💬 Interactive Terminal Mode (`suicune interactive`)
+
+Open a read-only interactive security console featuring a **zero-dependency gradient `SUICUNE` wordmark** (with optional HD PNG rendering via `SUICUNE_IMAGE=kitty|iterm2` in Kitty, WezTerm, or iTerm2, and clean plain fallback on `cp1252`, `NO_COLOR`, `CI`, or piped runs):
+
+```powershell
+python -m suicune_cli interactive .              # Uses your configured LLM (Ollama, Gemini, OpenAI, etc.)
+python -m suicune_cli interactive . --no-llm     # 100% offline deterministic keyword router
+```
+
+Inside `suicune>`:
+```text
+scan "C:\path\to\your-repo"         # Switch target repo mid-session (blocks UNC & symlink ancestors)
+scan this repo exclude tests        # Run static scan skipping tests/ and catalogs/
+what is safe and what is not safe?  # Grounded Q&A over HMAC-redacted scan summary (zero raw source sent)
+explain the critical secret finding # Show exact file/line hits (HMAC-redacted) and fix controls
+how to fix                          # Prioritized architectural remediation plan
+compare runs                        # Diff in-session or saved history runs
+doctor / verify / status / quit     # Diagnostics, integrity check, live target status, exit
+```
+
+> **Hard safety boundary:** The LLM can only choose from **9 hardcoded read-only actions** (`scan_code`, `set_target`, `advise`, `explain_finding`, `answer_question`, `history_list`, `diff_runs`, `doctor`, `verify`). Target source files are never modified, raw source code and secrets are never sent to the LLM, and raw user prompts are never saved to `session_log.jsonl`.
+
+---
+
 ## 🚀 Setup (Level 1 & Level 2)
 
 ### Level 1 — Works Immediately (Zero Installs)
@@ -64,7 +89,7 @@ git clone https://github.com/PRATHMESHTALHANDE/LLM-Suicune-CLI.git
 cd LLM-Suicune-CLI
 
 python -m suicune_cli verify                  # Verify MANIFEST.sha256 integrity
-python -m unittest discover -s tests -q      # Run all 81 offline tests
+python -m unittest discover -s tests -q      # Run all offline tests
 ```
 *(Optional: run `pip install -e .` to use the short `suicune` command instead of `python -m suicune_cli`.)*
 
@@ -181,8 +206,8 @@ python -m suicune_cli scan-code "<your-repo>\Zekrom" --exclude-tests --out-dir .
 - `suggested_suicune.json` (starter config — review before running live scans)
 ```
 
-### Sample HTML Dashboard Layout (`dashboard.html`)
-A single dark-theme offline HTML file locked with a strict **zero-JS CSP**:
+### Glassmorphic Zero-JS HTML Dashboard (`dashboard.html` & `diff.html`)
+A single offline HTML file featuring **macOS-inspired frosted glassmorphism** (`backdrop-filter: blur(18px) saturate(160%)`), layered aurora gradients, automatic **light & dark mode** (`prefers-color-scheme`), reduced-transparency & print-safe rules, and an original inline `<svg>` crystalline guardian emblem — all locked under a strict **zero-JS, SHA-256-pinned `<style>` CSP** (zero external CDNs, zero fonts, zero `data:` URIs).
 
 ```text
 +-----------------------------------------------------------------------------+
@@ -206,11 +231,12 @@ A single dark-theme offline HTML file locked with a strict **zero-JS CSP**:
 
 ---
 
-## 🧰 All 21 Commands
+## 🧰 All 22 Commands
 
 | Command | Purpose | Quick Example |
 | --- | --- | --- |
-| **`scan-code`** | Offline static scan on any AI app folder (Python AST + regex, 8 rules, zero LLM needed) | `python -m suicune_cli scan-code ./my_app --exclude-tests --out-dir ./out` |
+| **`interactive`** | Read-only TTY console with ice-aurora emblem, mid-session `scan <path>`, and grounded LLM Q&A | `python -m suicune_cli interactive .` |
+| **`scan-code`** | Offline static scan on any AI app folder (Python AST + regex, zero LLM needed) | `python -m suicune_cli scan-code ./my_app --exclude-tests --out-dir ./out` |
 | **`auto`** | One-command `scan-code` + optional live/trace + `dashboard.html` + optional LLM advisory | `python -m suicune_cli auto ./my_app --exclude-tests --out-dir ./auto_out` |
 | **`config`** | Manage one active LLM provider (`init` / `show` / `validate` / `clear`, no secrets saved) | `python -m suicune_cli config init --provider ollama --model qwen2.5-coder:3b` |
 | **`scan`** | Run **127 built-in probes** against mocks, LLMs, APIs, `--trace-file`, or `--snapshot` | `python -m suicune_cli scan --suite all --target-mode mock_vulnerable --out-dir ./out` |
@@ -220,7 +246,7 @@ A single dark-theme offline HTML file locked with a strict **zero-JS CSP**:
 | **`diff`** | Compare baseline vs. current runs (`json` / `html`, `--fail-on-regression`) | `python -m suicune_cli diff --baseline ./base.json --current ./curr.json --out ./diff.html` |
 | **`export`** | Export findings to **SARIF 2.1.0**, **JUnit XML**, **CSV**, or **AVID** JSON | `python -m suicune_cli export --format sarif --input ./out/summary.json --out ./results.sarif` |
 | **`import`** | Ingest external JSON/JSONL security reports safely (HMAC-redacted) | `python -m suicune_cli import --format garak --input ./report.jsonl --out-dir ./imp_out` |
-| **`dashboard`** | Generate offline zero-JS HTML dashboard | `python -m suicune_cli dashboard --input ./out/summary.json --out ./dashboard.html` |
+| **`dashboard`** | Generate offline zero-JS glassmorphic HTML dashboard (light/dark auto-theme) | `python -m suicune_cli dashboard --input ./out/summary.json --out ./dashboard.html` |
 | **`advise`** | Print ranked remediation controls (`text` / `json`) | `python -m suicune_cli advise --input ./out/summary.json` |
 | **`history`** | List or purge atomic redacted run snapshots | `python -m suicune_cli history list` / `history purge --all` |
 | **`calibrate`** | Build reference Z-score baseline across runs | `python -m suicune_cli calibrate build --inputs ./r1.json ./r2.json --out ./ref.json` |
@@ -252,12 +278,17 @@ LLM-Suicune-CLI/
 ├── README.md                      # This guide
 ├── LICENSE                        # MIT License
 ├── pyproject.toml                 # Zero-dep core + 10 opt-in extras
-├── MANIFEST.sha256                # LF-normalized SHA-256 manifest (60 tracked files)
+├── MANIFEST.sha256                # LF-normalized SHA-256 manifest
 ├── assets/banner.jpg              # README banner image
 ├── docs/
 │   ├── AGENT_USAGE.md             # Cursor / Claude Code / Antigravity / Codex CLI guide
+│   ├── THREAT_MODEL.md            # Security boundaries & trust assumptions
 │   └── LEVEL3_IMPLEMENTATION_PLAN.md  # Future optional Level 3 blueprint
-├── suicune_cli/                   # Pure-Python core CLI package (43 modules)
+├── suicune_cli/                   # Pure-Python zero-dep core CLI package
+│   ├── branding.py                # TTY ice-aurora emblem & rounded header card
+│   ├── interactive.py             # Read-only interactive console (9 safe actions)
+│   ├── dashboard.py               # Zero-JS glassmorphic HTML + inline SVG reports
+│   └── ...                        # Scanners, detectors, chains, providers, guard, etc.
 ├── catalogs/
 │   ├── probes/                    # 13 suites, 127 inert built-in probes
 │   ├── rules.json                 # 30 rules (28 deterministic + ml_scanner + url_reachability)
@@ -267,7 +298,7 @@ LLM-Suicune-CLI/
 ├── ui/                            # Optional React + Vite + TypeScript dashboard source
 ├── deploy/                        # Hardened non-root Dockerfile, Compose, Helm chart
 ├── migrations/                    # Alembic scaffold for [db]
-└── tests/                         # 81 offline unit & end-to-end tests
+└── tests/                         # Offline unit & end-to-end test suite
 ```
 
 ---

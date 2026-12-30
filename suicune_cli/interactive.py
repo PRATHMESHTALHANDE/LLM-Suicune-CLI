@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from suicune_cli.auto import _flag_unknown_cli_commands
+from suicune_cli.branding import detect_terminal_style, format_styled_block, render_interactive_banner, styled_prompt
 from suicune_cli.code_scanner import SKIP_DIRS, scan_code as _run_code_scan
 from suicune_cli.config import ConfigError, LoadedCatalogs, load_catalogs
 from suicune_cli.dashboard import write_dashboard
@@ -669,14 +670,16 @@ def _exec_explain_finding(state: dict[str, Any], args: dict[str, Any]) -> tuple[
             continue
         matched.append(rec)
 
+    fallback_note = ""
     if not matched:
-        return "No FAIL findings matched that filter. Try 'advise' to see all active rules.", "matches=0"
+        matched = fails
+        fallback_note = "No exact filter match -- showing all active FAIL finding(s):\n"
 
     grouped: dict[str, list[dict[str, Any]]] = {}
     for rec in matched:
         grouped.setdefault(str(rec.get("detector_id", "unknown")), []).append(rec)
 
-    lines: list[str] = []
+    lines: list[str] = [fallback_note.rstrip()] if fallback_note else []
     for did, recs in sorted(grouped.items()):
         rem = cats.remediations.get(did, {})
         sev = str(recs[0].get("severity", "medium")).upper()
@@ -868,8 +871,34 @@ def run_interactive_session(
     else:
         mode_banner = "offline (keyword router; no provider configured)"
 
-    _emit(f"LLM-Suicune-CLI Interactive Mode (read-only) | target={target_path} | {mode_banner}")
-    _emit("Type 'help' for examples or 'quit' to exit.")
+    tty_style: dict[str, Any] = {"color_tier": "none", "unicode_ok": False, "width": 80}
+    styled_banner: str | None = None
+    if output_fn is print and prompt is None:
+        tty_style = detect_terminal_style()
+        styled_banner = render_interactive_banner(
+            target=str(target_path),
+            mode_banner=mode_banner,
+            sanitizer=_sanitize_terminal,
+            style=tty_style,
+        )
+    pretty = styled_banner is not None
+    if styled_banner is not None:
+        print(styled_banner)
+    else:
+        _emit(f"LLM-Suicune-CLI Interactive Mode (read-only) | target={target_path} | {mode_banner}")
+        _emit("Type 'help' for examples or 'quit' to exit.")
+
+    _ACTION_LABELS = {
+        "scan_code": ("Scan Results", "scan"),
+        "set_target": ("Target Updated", "target"),
+        "advise": ("Remediation Plan", "ok"),
+        "explain_finding": ("Finding Details", "warn"),
+        "answer_question": ("Security Summary", "scan"),
+        "history_list": ("Run History", "scan"),
+        "diff_runs": ("Run Comparison", "scan"),
+        "doctor": ("Environment Check", "ok"),
+        "verify": ("Integrity Check", "ok"),
+    }
 
     def _handle_line(raw_line: str) -> bool:
         user_text = raw_line.strip()[:MAX_PROMPT_CHARS]
@@ -922,8 +951,21 @@ def run_interactive_session(
             return True
 
         if plan.get("reply"):
-            label = "[LLM ADVISORY]" if source.startswith("llm:") else "[ROUTER]"
-            _emit(f"{label} {plan['reply']}")
+            if pretty:
+                # Skip duplicate 1-line routing note before full answer_question response
+                if plan["action"] != "answer_question":
+                    lbl_text = "Advisor" if source.startswith("llm:") else "Router"
+                    print(
+                        format_styled_block(
+                            heading=lbl_text,
+                            body=_sanitize_terminal(plan["reply"]),
+                            kind="advisory",
+                            style=tty_style,
+                        )
+                    )
+            else:
+                label = "[LLM ADVISORY]" if source.startswith("llm:") else "[ROUTER]"
+                _emit(f"{label} {plan['reply']}")
             if source.startswith("llm:"):
                 bad_cmds = _flag_unknown_cli_commands(plan["reply"])
                 if bad_cmds:
@@ -933,11 +975,32 @@ def run_interactive_session(
         handler = _ACTION_HANDLERS[action]
         try:
             body, short_summary = handler(state, plan["args"])
-            _emit(f"[DETERMINISTIC:{action}]\n{body}")
+            if pretty:
+                h_title, h_kind = _ACTION_LABELS.get(action, (action, "scan"))
+                print(
+                    format_styled_block(
+                        heading=h_title,
+                        body=_sanitize_terminal(body),
+                        kind=h_kind,
+                        style=tty_style,
+                    )
+                )
+            else:
+                _emit(f"[DETERMINISTIC:{action}]\n{body}")
             status = "ok"
         except Exception as exc:
             err_msg = redact_evidence(str(exc), hmac_key=hmac_key, max_len=240)
-            _emit(f"[DETERMINISTIC:{action}] ERROR: {err_msg}")
+            if pretty:
+                print(
+                    format_styled_block(
+                        heading="Error",
+                        body=_sanitize_terminal(err_msg),
+                        kind="error",
+                        style=tty_style,
+                    )
+                )
+            else:
+                _emit(f"[DETERMINISTIC:{action}] ERROR: {err_msg}")
             short_summary = f"error={err_msg[:80]}"
             status = "error"
 
@@ -967,9 +1030,10 @@ def run_interactive_session(
         _handle_line(prompt)
         return 0
 
+    prompt_str = styled_prompt(tty_style) if pretty else "suicune> "
     while True:
         try:
-            line = input_fn("suicune> ")
+            line = input_fn(prompt_str)
         except (EOFError, KeyboardInterrupt):
             _emit("\nExiting interactive session.")
             break
