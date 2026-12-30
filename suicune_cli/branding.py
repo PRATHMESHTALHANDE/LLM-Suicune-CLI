@@ -1,9 +1,11 @@
-"""Zero-dependency TTY branding: pixel half-block mascot + shorter gradient SUICUNE wordmark.
+"""Zero-dependency TTY branding: pre-baked half-block mascot + shorter gradient SUICUNE wordmark.
 
 Pure stdlib (`dependencies = []`), strictly TTY-gated, respects `NO_COLOR`, `CI`,
 `TERM=dumb`, legacy Windows VT mode, `cp1252` (ASCII fallback), and narrow
 terminals. Dynamic slots are always sanitized before embedding inside trusted
 static ANSI strings.
+
+Mascot data is baked offline from `assets/suicune_mascot.png` via `scripts/bake_mascot.py`.
 """
 
 from __future__ import annotations
@@ -17,39 +19,46 @@ _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# 24x16 pixel mascot (rendered as 8 rows of Unicode half-blocks with real 24-bit RGB)
-# Higher resolution gives a distinct crest, snout, billowing violet mane, slim torso,
-# diamond accents, and four separated leaping legs.
+# 32x20 pixel mascot (rendered as 10 rows of Unicode half-blocks with real 24-bit RGB).
+# Baked from assets/suicune_mascot.png using corner flood-fill masking & median-cut quantization.
 _MASCOT_PIXELS = (
-    ".......TT...............",
-    "......TCCT...LLLPP......",
-    ".....TC.CT..LPPPPPPPP...",
-    "....TCC..T.VPPPPPPPLPP..",
-    "...WWWC...VPPPPPPPV.P...",
-    "...WWC.C.VVPPPPPPP..P...",
-    "....WCC..CCCCB.PP..W....",
-    ".....WW.CCWCCCB...W.....",
-    ".....WWCCCBCCWCB.W......",
-    "......WCCCB.CCCBW.......",
-    "......CC.CB..CC.B.......",
-    ".....CB..CB...C.CB......",
-    "....CB...B....B..CB.....",
-    "...CB...B.....B...B.....",
-    "...B...B......B.........",
-    "........................",
+    "................................",
+    ".....AB.........................",
+    "....CCDEFFFF......GFFFFF........",
+    "...CDDEFEEEFFF...GFFFEEEEE......",
+    "...BCCDDEEEFFFFGGFFEH...........",
+    "..BBCICCCEEEEFFFFFEEE...........",
+    "..IAJJAIBBIEEEEEEEE...KAB.JKK...",
+    ".JKKKKACIIAADEEEEE..KDHDABA.K...",
+    ".JJJJJAIIAAIIDEE..KKDDEA........",
+    ".....GKJIIAIIIIIAKJCCAIIAA......",
+    "......KKAAAIIIAJJACIIBCDIBIAKKKJ",
+    "......KKAAAIIIIIIIIIIAI.DCCIJKA.",
+    "......AKJAIICIIIAICIIIAD.DDDCG..",
+    ".....CDCAIIICAJJAGDDAIIC........",
+    "...CCDHHAABCAJJ...HDDABBBI......",
+    "..CD...AAICD.......DDDCD.II.....",
+    "DC...JACD.............HD..II....",
+    "....AJ..................D..IB...",
+    "...IJC..................DD..I...",
+    "...CC....................D......",
 )
 
 _MASCOT_PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
-    "T": ((103, 232, 249), 117),  # crystal crest (cyan-300)
-    "C": ((56, 189, 248), 39),    # body highlight (sky-400)
-    "B": ((2, 132, 199), 32),     # body shadow (sky-600)
-    "W": ((226, 232, 240), 254),  # chest & ribbons (slate-200)
-    "L": ((192, 132, 252), 177),  # mane highlight (purple-400)
-    "P": ((147, 51, 234), 129),   # mane mid (purple-600)
-    "V": ((107, 33, 168), 91),    # mane shadow (purple-800)
+    "A": ((131, 198, 222), 152),
+    "B": ((85, 200, 226), 116),
+    "C": ((82, 163, 198), 110),
+    "D": ((72, 141, 187), 74),
+    "E": ((113, 87, 172), 103),
+    "F": ((141, 117, 196), 140),
+    "G": ((145, 162, 214), 146),
+    "H": ((62, 86, 144), 67),
+    "I": ((92, 180, 220), 116),
+    "J": ((155, 221, 235), 153),
+    "K": ((230, 244, 243), 231),
 }
 
-# Shorter crisp Unicode block wordmark (41 cols) designed to sit right beside the mascot
+# Shorter crisp Unicode block wordmark (34 cols) sitting beside the mascot
 _SUICUNE_WORDMARK = (
     "█▀▀▀ █  █ ▀█▀ █▀▀▀ █  █ █▄  █ █▀▀▀",
     "▀▀▀█ █  █  █  █    █  █ █ █ █ █▀▀ ",
@@ -162,7 +171,7 @@ def _bg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
 
 
 def _render_mascot_rows(tier: str) -> list[str]:
-    """Render 20x12 pixel mascot into 6 lines of crisp Unicode half-blocks."""
+    """Render 32x20 pixel mascot into 10 lines of crisp Unicode half-blocks."""
     rows: list[str] = []
     for y in range(0, len(_MASCOT_PIXELS), 2):
         top_line = _MASCOT_PIXELS[y]
@@ -229,12 +238,12 @@ def render_interactive_banner(
     sanitizer: Callable[[str], str],
     style: dict[str, Any],
 ) -> str | None:
-    """Render pixel half-block mascot right beside the shorter gradient SUICUNE wordmark."""
+    """Render pre-baked half-block mascot beside the shorter gradient SUICUNE wordmark."""
     tier = str(style.get("color_tier", "none"))
     if tier == "none":
         return None
     uni = bool(style.get("unicode_ok", False))
-    width = max(40, int(style.get("width", 100)))
+    width = max(20, int(style.get("width", 100)))
 
     safe_target = sanitizer(target).replace("\n", " ").strip()
     safe_mode = sanitizer(mode_banner).replace("\n", " ").strip()
@@ -247,21 +256,22 @@ def render_interactive_banner(
     rule_ch = "─" if uni else "-"
 
     lines: list[str] = [""]
-    if uni and width >= 62:
+    # 2 (margin) + 32 (mascot) + 2 (gap) + 34 (wordmark) = 70 cols minimum
+    if uni and width >= 70:
         mascot = _render_mascot_rows(tier)
         right = [
-            "",
             _colorize_line_gradient(_SUICUNE_WORDMARK[0], tier, 0),
             _colorize_line_gradient(_SUICUNE_WORDMARK[1], tier, 1),
             _colorize_line_gradient(_SUICUNE_WORDMARK[2], tier, 2),
             "",
             f"{fg_col}Security scanner for AI apps{_RESET}",
             f"{dim}read-only  {dot}  zero-dep core{_RESET}",
-            "",
         ]
-        for m_row, r_row in zip(mascot, right):
+        top_pad = max(0, (len(mascot) - len(right)) // 2)
+        padded_right = [""] * top_pad + right + [""] * max(0, len(mascot) - top_pad - len(right))
+        for m_row, r_row in zip(mascot, padded_right):
             lines.append(f"  {m_row}  {r_row}")
-    elif uni:
+    elif uni and width >= 40:
         for i, row in enumerate(_SUICUNE_WORDMARK):
             lines.append("  " + _colorize_line_gradient(row, tier, i))
         lines.append(f"  {fg_col}Security scanner for AI apps{_RESET}  {dim}{dot}  read-only{_RESET}")
@@ -272,10 +282,10 @@ def render_interactive_banner(
     else:
         lines.append(f"  {_BOLD}{_fg((56, 189, 248), 39, tier)}SUICUNE{_RESET}")
 
-    max_txt = max(32, min(60, width - 4))
+    max_txt = max(24, min(68, width - 4))
     lines.extend(
         [
-            f"  {dim}{rule_ch * min(56, max_txt)}{_RESET}",
+            f"  {dim}{rule_ch * min(68, max_txt)}{_RESET}",
             f"  {dim}Target :{_RESET} {fg_col}{_truncate(safe_target, max_txt - 9)}{_RESET}",
             f"  {dim}Engine :{_RESET} {fg_col}{_truncate(safe_mode, max_txt - 9)}{_RESET}",
             "",
@@ -343,6 +353,6 @@ def styled_prompt(style: dict[str, Any]) -> str:
     arrow = "›" if uni else ">"
     accent = _fg((45, 212, 191), 44, tier)
     dim = _DIM + _fg((148, 163, 184), 245, tier)
-    width = max(36, min(56, int(style.get("width", 72)) - 4))
+    width = max(32, min(68, int(style.get("width", 72)) - 4))
     rule = ("─" if uni else "-") * width
     return f"\n{dim}  {rule}{_RESET}\n  {accent}{_BOLD}suicune {arrow}{_RESET} "
