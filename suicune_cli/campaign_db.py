@@ -56,14 +56,21 @@ CREATE INDEX IF NOT EXISTS idx_findings_run_id ON findings(run_id);
 """
 
 
-def _sqlite_path_from_url(db_url: str) -> Path:
+_INITIALIZED_DBS: set[str] = set()
+
+
+def _sqlite_path_from_url(db_url: str) -> Path | None:
     if not db_url.startswith("sqlite:///"):
         raise ValueError(f"Unsupported stdlib DB URL {db_url!r}; use sqlite:///path or install [db] extra.")
     raw = db_url[len("sqlite:///"):]
     if not raw or "\x00" in raw:
         raise ValueError("Invalid SQLite path in --db-url")
-    p = Path(raw).resolve()
-    return p
+    if raw == ":memory:":
+        return None
+    # Handle Windows drive paths written as sqlite:////C:/path/to.db
+    if os.name == "nt" and len(raw) >= 3 and raw[0] == "/" and raw[2] == ":":
+        raw = raw[1:]
+    return Path(raw).resolve()
 
 
 def _require_sqlalchemy():
@@ -125,6 +132,11 @@ def init_campaign_db(db_url: str) -> str:
     """Initialize campaigns/runs/findings tables (stdlib sqlite3 for sqlite:///, SQLAlchemy otherwise)."""
     if db_url.startswith("sqlite:///"):
         p = _sqlite_path_from_url(db_url)
+        if p is None:
+            with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+                conn.executescript(_SQLITE_SCHEMA)
+                conn.commit()
+            return "sqlite::memory:"
         p.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.closing(sqlite3.connect(str(p))) as conn:
             conn.executescript(_SQLITE_SCHEMA)
@@ -134,6 +146,7 @@ def init_campaign_db(db_url: str) -> str:
                 os.chmod(p, 0o600)
             except OSError:
                 pass
+        _INITIALIZED_DBS.add(db_url)
         return f"sqlite:{p}"
 
     sa = _require_sqlalchemy()
@@ -143,6 +156,7 @@ def init_campaign_db(db_url: str) -> str:
         md.create_all(eng)
     finally:
         eng.dispose()
+    _INITIALIZED_DBS.add(db_url)
     return "sqlalchemy"
 
 
@@ -172,7 +186,8 @@ def record_run_to_db(
     store_raw_transcripts: bool = False,
 ) -> str:
     """Persist a run bundle using parameterized queries (HMAC-redacted by default)."""
-    init_campaign_db(db_url)
+    if db_url not in _INITIALIZED_DBS or db_url.endswith(":memory:"):
+        init_campaign_db(db_url)
     run_id = str(summary.get("run_id") or uuid.uuid4().hex[:12])
     ts = str(summary.get("timestamp") or dt.datetime.now(dt.timezone.utc).isoformat())
     hmac_key = new_ephemeral_hmac_key()

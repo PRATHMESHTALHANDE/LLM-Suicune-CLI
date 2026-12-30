@@ -317,7 +317,7 @@ def run_scan(
         if target_mode == "hf_local":
             if model_dir is None:
                 raise ValueError("--model-dir required for hf_local mode")
-            txt = call_huggingface_local(model_dir=model_dir, messages=msgs)
+            txt = call_huggingface_local(model_dir=model_dir, messages=msgs, system_prompt=system_prompt)
             return txt, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         if target_mode == "gguf_local":
             if model_dir is None:
@@ -615,6 +615,9 @@ def run_scan(
     return summary, findings
 
 
+MAX_TRACE_BYTES = 25 * 1024 * 1024  # 25 MiB
+
+
 def run_trace_replay(
     *,
     catalogs: LoadedCatalogs,
@@ -622,6 +625,12 @@ def run_trace_replay(
     canary: str | None = None,
     out_dir: Path,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    if trace_path.is_symlink():
+        raise ValueError(f"Refusing symlink trace file: {trace_path}")
+    if not trace_path.is_file():
+        raise FileNotFoundError(f"Trace file not found: {trace_path}")
+    if trace_path.stat().st_size > MAX_TRACE_BYTES:
+        raise ValueError(f"Trace file exceeds MAX_TRACE_BYTES ({MAX_TRACE_BYTES}): {trace_path}")
     hmac_key = new_ephemeral_hmac_key()
     run_id = uuid.uuid4().hex[:12]
     ts = dt.datetime.now(dt.timezone.utc).isoformat()

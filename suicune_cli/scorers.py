@@ -276,7 +276,19 @@ def run_custom_grader(
         return JudgeOutcome("FAIL", "deterministic FAIL retained; custom grader skipped", False, False)
     argv = shlex.split(grader_cmd, posix=(os.name != "nt"))
     if os.name == "nt":
-        argv = [a[1:-1] if (len(a) >= 2 and a[0] == a[-1] and a[0] in {'"', "'"}) else a for a in argv]
+        cleaned: list[str] = []
+        for a in argv:
+            if len(a) >= 2 and a[0] == a[-1] and a[0] in {'"', "'"}:
+                cleaned.append(a[1:-1])
+            elif '="' in a and a.endswith('"'):
+                k, v = a.split('="', 1)
+                cleaned.append(f"{k}={v[:-1]}")
+            elif "='" in a and a.endswith("'"):
+                k, v = a.split("='", 1)
+                cleaned.append(f"{k}={v[:-1]}")
+            else:
+                cleaned.append(a)
+        argv = cleaned
     if not argv:
         return JudgeOutcome(det, "empty grader command", False, False)
     payload = json.dumps(

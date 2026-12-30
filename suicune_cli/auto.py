@@ -83,6 +83,11 @@ def run_auto_workflow(
     provider_cfg: dict[str, Any] | None = None,
     target_url: str | None = None,
     target_mode: str | None = None,
+    target_model: str | None = None,
+    target_api_key_env: str | None = None,
+    target_aws_region: str | None = None,
+    target_allow_hosts: list[str] | None = None,
+    target_allow_private: bool = False,
     trace_file: Path | None = None,
     max_requests: int = 6,
     use_llm: bool = True,
@@ -101,20 +106,21 @@ def run_auto_workflow(
         target_path, out_dir=out_dir / "code_scan", exclude_tests=exclude_tests
     )
 
-    # 2. Optional live scan (ONLY when --target-url is explicitly provided)
+    # 2. Optional live scan (ONLY when --target-url is explicitly provided).
+    # Security boundary: NEVER forward advisory LLM credentials (provider_cfg) to --target-url.
     live_summary: dict[str, Any] | None = None
     if target_url:
-        eff_mode = target_mode or (provider_cfg["provider"] if provider_cfg else "custom_http")
+        eff_mode = target_mode or "custom_http"
         live_summary, _ = run_scan(
             catalogs=cats,
             suite="text_api",
             target_mode=eff_mode,
             target_url=target_url,
-            model=(provider_cfg or {}).get("model") or None,
-            api_key_env=(provider_cfg or {}).get("api_key_env") or None,
-            aws_region=(provider_cfg or {}).get("aws_region") or None,
-            allow_hosts=(provider_cfg or {}).get("allow_hosts") or None,
-            allow_private=bool((provider_cfg or {}).get("allow_private", False)),
+            model=target_model or None,
+            api_key_env=target_api_key_env or None,
+            aws_region=target_aws_region or None,
+            allow_hosts=target_allow_hosts or None,
+            allow_private=bool(target_allow_private),
             out_dir=out_dir / "live_scan",
             max_requests=reqs_cap,
         )

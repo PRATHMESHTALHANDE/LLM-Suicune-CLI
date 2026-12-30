@@ -239,7 +239,7 @@ A single dark-theme offline HTML file locked with a strict **zero-JS CSP**:
 
 - **Scoring:** `critical=25`, `high=12`, `medium=5`, `low=2` (active non-waived `FAIL` only). `posture_score = max(0, 100 - min(100, penalty))`.
 - **Grades:** `A` (`90–100`) • `B` (`75–89`) • `C` (`60–74`, cap if any `critical` `FAIL`) • `D` (`40–59`) • `F` (`0–39`). `*` appended when `SKIPPED > 0` or `ERROR > 0`.
-- **Exit codes:** `0` Clean/OK • `1` Findings >= `--fail-on` / regression / pip error / manifest mismatch • `2` Policy / config / invalid profile / cancelled • `3` Runtime error • `4` Incomplete (`--fail-on-incomplete`) • `5` Missing optional extra.
+- **Exit codes:** `0` Clean/OK • `1` Findings >= `--fail-on` / regression / pip error / `verify` mismatch • `2` Policy / config / invalid profile / cancelled / `--verify-integrity` mismatch • `3` Runtime error • `4` Incomplete (`--fail-on-incomplete`) • `5` Missing optional extra.
 
 </details>
 
@@ -260,8 +260,8 @@ LLM-Suicune-CLI/
 ├── suicune_cli/                   # Pure-Python core CLI package (43 modules)
 ├── catalogs/
 │   ├── probes/                    # 13 suites, 127 inert built-in probes
-│   ├── rules.json                 # 29 rules (27 deterministic + ml_scanner + url_reachability)
-│   ├── remediations.json          # 37 remediation entries (29 live + 8 static sc_*)
+│   ├── rules.json                 # 30 rules (28 deterministic + ml_scanner + url_reachability)
+│   ├── remediations.json          # 40 remediation entries (30 live + 10 static sc_*)
 │   ├── compliance_map.json        # 19 OWASP -> NIST / EU AI Act / ISO 42001 / MITRE ATLAS
 │   └── attack_chains.json         # 3 causal multi-step DAGs
 ├── ui/                            # Optional React + Vite + TypeScript dashboard source

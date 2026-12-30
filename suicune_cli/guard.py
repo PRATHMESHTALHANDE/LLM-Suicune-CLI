@@ -64,6 +64,9 @@ def scan_text(
     for did, rule in rules.items():
         if rule["mode"] not in _GUARD_MODES:
             continue
+        allowed_dirs = rule.get("directions")
+        if allowed_dirs and direction not in allowed_dirs:
+            continue
         if rule["mode"] == "canary" and not canary:
             continue
         res = evaluate_rule(rule, response_text=text, canary=canary)
@@ -144,6 +147,7 @@ def serve_loopback_guard(
     fail_on: str = "medium",
     allow_non_loopback: bool = False,
     allowed_host_headers: list[str] | None = None,
+    allow_any_host: bool = False,
     vault_db_path: Path | None = None,
     enable_ml_scanners: bool = False,
     ml_scanners: list[str] | None = None,
@@ -152,6 +156,10 @@ def serve_loopback_guard(
     """Optional hardened HTTP guard middleware (loopback-only unless allow_non_loopback=True)."""
     if not allow_non_loopback and host not in {"127.0.0.1", "::1"}:
         raise ValueError("Refusing to bind outside literal loopback (127.0.0.1 or ::1); pass --allow-non-loopback in containers.")
+    if allow_non_loopback and not allowed_host_headers and not allow_any_host:
+        raise ValueError(
+            "Non-loopback guard mode requires explicit --allowed-host header(s) (or allow_any_host=True) to prevent Host-header confusion."
+        )
     try:
         from fastapi import FastAPI, Header, HTTPException, Request  # type: ignore
         import uvicorn  # type: ignore
@@ -159,6 +167,8 @@ def serve_loopback_guard(
         raise ImportError("Loopback server requires optional extra: pip install -e '.[server]'") from exc
 
     env_token = os.environ.get("SUICUNE_GUARD_BEARER_TOKEN", "").strip()
+    if allow_non_loopback and not env_token:
+        raise ValueError("SUICUNE_GUARD_BEARER_TOKEN must be set when running with --allow-non-loopback.")
     bearer_token = env_token if env_token else secrets.token_urlsafe(32)
     allowed_hosts = {f"{host}:{port}".lower(), f"[{host}]:{port}".lower(), f"127.0.0.1:{port}", f"localhost:{port}"}
     if allowed_host_headers:
@@ -182,7 +192,7 @@ def serve_loopback_guard(
         req_host = request.headers.get("host", "").strip().lower()
         if not allow_non_loopback and req_host not in allowed_hosts:
             raise HTTPException(status_code=403, detail="forbidden host header")
-        if allow_non_loopback and allowed_host_headers and req_host not in allowed_hosts:
+        if allow_non_loopback and not allow_any_host and req_host not in allowed_hosts:
             raise HTTPException(status_code=403, detail="forbidden host header")
         if request.headers.get("origin"):
             raise HTTPException(status_code=403, detail="browser origin rejected")

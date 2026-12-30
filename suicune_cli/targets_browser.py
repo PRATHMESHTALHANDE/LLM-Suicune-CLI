@@ -111,19 +111,44 @@ def send_websocket_message(
     timeout_s: float = 15.0,
     max_response_bytes: int = MAX_STREAM_BYTES,
 ) -> str:
-    """Send one message over WebSocket (policy-checked pre-DNS; requires [browser] extra)."""
+    """Send one message over an IP-pinned WebSocket (requires [browser] extra)."""
+    import socket
+    import ssl
+
     http_equiv = _normalize_ws_url_for_policy(ws_url)
-    parse_and_validate_target(http_equiv, allow_hosts=allow_hosts, allow_private=allow_private)
+    tgt = parse_and_validate_target(http_equiv, allow_hosts=allow_hosts, allow_private=allow_private)
     try:
         import websockets  # type: ignore
     except ImportError as exc:
         raise MissingExtraError("WebSocket target requires optional extra: pip install -e '.[browser]'") from exc
 
     async def _run() -> str:
-        async with websockets.connect(ws_url, open_timeout=timeout_s, close_timeout=2.0, max_size=max_response_bytes) as ws:
-            await ws.send(message)
-            reply = await asyncio.wait_for(ws.recv(), timeout=timeout_s)
-            return str(reply)[:max_response_bytes]
+        sock = socket.create_connection((tgt.pinned_ip, tgt.port), timeout=timeout_s)
+        try:
+            ssl_ctx = None
+            server_hostname = None
+            if tgt.scheme == "https":
+                ssl_ctx = ssl.create_default_context()
+                ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                server_hostname = tgt.hostname
+            connect_kwargs: dict[str, Any] = {
+                "sock": sock,
+                "open_timeout": timeout_s,
+                "close_timeout": 2.0,
+                "max_size": max_response_bytes,
+            }
+            if ssl_ctx is not None:
+                connect_kwargs["ssl"] = ssl_ctx
+                connect_kwargs["server_hostname"] = server_hostname
+            async with websockets.connect(ws_url, **connect_kwargs) as ws:
+                await ws.send(message)
+                reply = await asyncio.wait_for(ws.recv(), timeout=timeout_s)
+                return str(reply)[:max_response_bytes]
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     return asyncio.run(_run())
 
@@ -140,8 +165,8 @@ def send_playwright_chat(
     timeout_ms: int = 15_000,
     save_screenshot: Path | None = None,
 ) -> str:
-    """Drive an isolated ephemeral headless Chromium chat UI (policy-checked; requires [browser] extra)."""
-    parse_and_validate_target(page_url, allow_hosts=allow_hosts, allow_private=allow_private)
+    """Drive an isolated ephemeral headless Chromium chat UI with route-level SSRF filtering."""
+    tgt = parse_and_validate_target(page_url, allow_hosts=allow_hosts, allow_private=allow_private)
     if save_screenshot is not None and save_screenshot.is_symlink():
         raise ValueError(f"Refusing to overwrite symlink: {save_screenshot}")
     try:
@@ -149,12 +174,27 @@ def send_playwright_chat(
     except ImportError as exc:
         raise MissingExtraError("Playwright target requires optional extra: pip install -e '.[browser]'") from exc
 
+    allowed_origin_hosts = {tgt.hostname.lower()}
+
+    def _route_guard(route: Any) -> None:
+        req_url = str(route.request.url)
+        scheme = urllib.parse.urlsplit(req_url).scheme.lower()
+        if scheme in {"data", "blob", "about"}:
+            route.continue_()
+            return
+        try:
+            parse_and_validate_target(req_url, allow_hosts=allowed_origin_hosts, allow_private=allow_private)
+            route.continue_()
+        except EgressPolicyError:
+            route.abort("blockedbyclient")
+
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(ignore_https_errors=False)
         try:
             page = context.new_page()
             page.set_default_timeout(timeout_ms)
+            page.route("**/*", _route_guard)
             page.goto(page_url, wait_until="domcontentloaded")
             page.fill(input_selector, prompt)
             page.click(submit_selector)
