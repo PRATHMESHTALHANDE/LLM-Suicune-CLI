@@ -19,43 +19,57 @@ _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# 32x20 pixel mascot (rendered as 10 rows of Unicode half-blocks with real 24-bit RGB).
+# 42x28 pixel mascot (rendered as 14 rows of Unicode half-blocks with real 24-bit RGB).
 # Baked from assets/suicune_mascot.png using corner flood-fill masking & median-cut quantization.
 _MASCOT_PIXELS = (
-    "................................",
-    ".....AB.........................",
-    "....CCDEFFFF......GFFFFF........",
-    "...CDDEFEEEFFF...GFFFEEEEE......",
-    "...BCCDDEEEFFFFGGFFEH...........",
-    "..BBCICCCEEEEFFFFFEEE...........",
-    "..IAJJAIBBIEEEEEEEE...KAB.JKK...",
-    ".JKKKKACIIAADEEEEE..KDHDABA.K...",
-    ".JJJJJAIIAAIIDEE..KKDDEA........",
-    ".....GKJIIAIIIIIAKJCCAIIAA......",
-    "......KKAAAIIIAJJACIIBCDIBIAKKKJ",
-    "......KKAAAIIIIIIIIIIAI.DCCIJKA.",
-    "......AKJAIICIIIAICIIIAD.DDDCG..",
-    ".....CDCAIIICAJJAGDDAIIC........",
-    "...CCDHHAABCAJJ...HDDABBBI......",
-    "..CD...AAICD.......DDDCD.II.....",
-    "DC...JACD.............HD..II....",
-    "....AJ..................D..IB...",
-    "...IJC..................DD..I...",
-    "...CC....................D......",
+    ".........A................................",
+    ".......BCD................................",
+    "......EDFG.HHH............II..............",
+    ".....CJDJKHHHHHH........HHIIIII...........",
+    ".....JJJKIKKKKIIIIK....HHIIIIKKII.........",
+    "....ADEJLMKKIIIIIIIHHHHIIIKK....KK........",
+    "...NFFDEJJKKKKKIIIHHHHIIIKKK..............",
+    "...FMMMEMMMAKKKKKIIIIIIIKKKK..............",
+    "...MMEBNEEEEEEKKKKIIIIKKKK................",
+    "..NBBOOOPMAEECCIKKKKKKKKK..OBNDECFNOOOP...",
+    ".LOOOOOPNMECCECEMKKKKKK..OOL..SNLA........",
+    "..PP..NPNEEECCEAAMJGG...OOS.SLP...A.......",
+    ".......NBBEEEEEEEEMAEECOOAJANCECC.........",
+    ".......NOOPEECCEEEEECNONMMEEEMACCCCE....OP",
+    ".......POOBMNCEEEENNPNAMEEEECEJJMEECNOOOP.",
+    ".......POOPENCEEEEEEAMEEAEEECCJ.JMMMAPBP..",
+    "........POPNCCEEEEEEEEAJMEEEECJ..JJJMNN...",
+    "........DPPNCEEAJAEECNNNMECEECM.....JJ....",
+    "......MMJJLNEEEMLNPBPP.JJJCEEEEM..........",
+    "....AMMJJJGNCEEMPPNN....GGGECEECEAD.......",
+    "...EJGG...CCCEAJ.........JJJMAAEEEC.......",
+    ".MMJ....CCCAMJJ...........JJGJGG..EE......",
+    "JAJ....CCMJ...................JJ...EE.....",
+    "......NCJ......................JJ...CE....",
+    ".....NBD........................M...ACM...",
+    "....ACA.........................JM........",
+    ".....D...........................JJ.......",
+    "..........................................",
 )
 
 _MASCOT_PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
-    "A": ((131, 198, 222), 152),
-    "B": ((85, 200, 226), 116),
-    "C": ((82, 163, 198), 110),
-    "D": ((72, 141, 187), 74),
-    "E": ((113, 87, 172), 103),
-    "F": ((141, 117, 196), 140),
-    "G": ((145, 162, 214), 146),
-    "H": ((62, 86, 144), 67),
-    "I": ((92, 180, 220), 116),
-    "J": ((155, 221, 235), 153),
-    "K": ((230, 244, 243), 231),
+    "A": ((93, 172, 212), 110),
+    "B": ((173, 241, 245), 159),
+    "C": ((115, 204, 232), 117),
+    "D": ((75, 160, 177), 73),
+    "E": ((96, 187, 221), 116),
+    "F": ((80, 210, 232), 117),
+    "G": ((65, 105, 157), 67),
+    "H": ((174, 142, 217), 146),
+    "I": ((136, 105, 193), 140),
+    "J": ((59, 130, 175), 73),
+    "K": ((95, 79, 161), 103),
+    "L": ((126, 154, 189), 110),
+    "M": ((78, 161, 212), 110),
+    "N": ((141, 203, 224), 152),
+    "O": ((236, 248, 249), 231),
+    "P": ((178, 211, 223), 152),
+    "S": ((62, 50, 110), 60),
 }
 
 # Shorter crisp Unicode block wordmark (34 cols) sitting beside the mascot
@@ -171,7 +185,7 @@ def _bg(rgb: tuple[int, int, int], c256: int, tier: str) -> str:
 
 
 def _render_mascot_rows(tier: str) -> list[str]:
-    """Render 32x20 pixel mascot into 10 lines of crisp Unicode half-blocks."""
+    """Render 42x28 pixel mascot into 14 lines of crisp Unicode half-blocks."""
     rows: list[str] = []
     for y in range(0, len(_MASCOT_PIXELS), 2):
         top_line = _MASCOT_PIXELS[y]
@@ -256,8 +270,8 @@ def render_interactive_banner(
     rule_ch = "─" if uni else "-"
 
     lines: list[str] = [""]
-    # 2 (margin) + 32 (mascot) + 2 (gap) + 34 (wordmark) = 70 cols minimum
-    if uni and width >= 70:
+    # 2 (margin) + 42 (mascot) + 2 (gap) + 34 (wordmark) = 80 cols minimum
+    if uni and width >= 80:
         mascot = _render_mascot_rows(tier)
         right = [
             _colorize_line_gradient(_SUICUNE_WORDMARK[0], tier, 0),
