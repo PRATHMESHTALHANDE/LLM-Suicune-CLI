@@ -61,13 +61,37 @@
 
 Open a read-only interactive security console featuring the **animated `42×28` crystalline wolf mascot + gradient `SUICUNE` wordmark** (pure stdlib, ~0.45s slide-in on interactive TTYs; set `SUICUNE_NO_ANIM=1` for instant static banner, or `SUICUNE_IMAGE=kitty|iterm2` for opt-in HD PNG rendering in Kitty, WezTerm, or iTerm2, and clean plain fallback on `cp1252`, `NO_COLOR`, `CI`, or piped runs):
 
+<p align="center">
+  <img src="assets/screenshots/cli_startup.png" alt="LLM-Suicune-CLI interactive startup screen with animated 42x28 mascot and gradient SUICUNE wordmark" width="82%" />
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/cli_greeting_and_switch.png" alt="Friendly greeting and mid-session repo switching" width="100%" /><br/>
+      <sub><strong>1.</strong> Instant friendly greeting (<code>Hi</code>) &amp; mid-session <code>scan "&lt;path&gt;"</code></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/cli_finding_details.png" alt="HMAC-redacted critical secret finding details" width="100%" /><br/>
+      <sub><strong>2.</strong> Exact <code>[CRITICAL]</code> finding with HMAC-redacted evidence (<code>.env:13</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="assets/screenshots/cli_remediation_plan.png" alt="Advisor summary and prioritized remediation plan" width="75%" /><br/>
+      <sub><strong>3.</strong> Grounded <code>Advisor</code> note + prioritized architectural <code>Remediation Plan</code></sub>
+    </td>
+  </tr>
+</table>
+
 ```powershell
 python -m suicune_cli interactive .              # Uses your configured LLM (Ollama, Gemini, OpenAI, etc.)
 python -m suicune_cli interactive . --no-llm     # 100% offline deterministic keyword router
 ```
 
-Inside `suicune>`:
+Inside `suicune ›`:
 ```text
+hi / what can you do?               # Instant friendly intro & capability overview (0 LLM calls)
 scan "C:\path\to\your-repo"         # Switch target repo mid-session (blocks UNC & symlink ancestors)
 scan this repo exclude tests        # Run static scan skipping tests/ and catalogs/
 what is safe and what is not safe?  # Grounded Q&A over HMAC-redacted scan summary (zero raw source sent)
@@ -76,6 +100,10 @@ how to fix                          # Prioritized architectural remediation plan
 compare runs                        # Diff in-session or saved history runs
 doctor / verify / status / quit     # Diagnostics, integrity check, live target status, exit
 ```
+
+> **Display options:**
+> - `SUICUNE_NO_ANIM=1` — skips the ~0.45s slide-in animation and prints the static `42×28` wolf banner immediately.
+> - `SUICUNE_IMAGE=kitty` or `SUICUNE_IMAGE=iterm2` — opt-in inline HD PNG rendering in supporting terminals (automatically skipped inside `tmux`/`screen`).
 
 > **Hard safety boundary:** The LLM can only choose from **9 hardcoded read-only actions** (`scan_code`, `set_target`, `advise`, `explain_finding`, `answer_question`, `history_list`, `diff_runs`, `doctor`, `verify`). Target source files are never modified, raw source code and secrets are never sent to the LLM, and raw user prompts are never saved to `session_log.jsonl`.
 
@@ -279,7 +307,12 @@ LLM-Suicune-CLI/
 ├── LICENSE                        # MIT License
 ├── pyproject.toml                 # Zero-dep core + 10 opt-in extras
 ├── MANIFEST.sha256                # LF-normalized SHA-256 manifest
-├── assets/banner.jpg              # README banner image
+├── assets/
+│   ├── banner.jpg                 # README banner image
+│   ├── suicune_mascot.png         # Canonical mascot source (used by scripts/bake_mascot.py & opt-in Kitty/iTerm2)
+│   └── screenshots/               # Interactive CLI showcase screenshots
+├── scripts/
+│   └── bake_mascot.py             # Offline dev script to bake PNG -> quantized half-block sprite
 ├── docs/
 │   ├── AGENT_USAGE.md             # Cursor / Claude Code / Antigravity / Codex CLI guide
 │   ├── THREAT_MODEL.md            # Security boundaries & trust assumptions
