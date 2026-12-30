@@ -160,15 +160,15 @@ def serve_loopback_guard(
         raise ValueError(
             "Non-loopback guard mode requires explicit --allowed-host header(s) (or allow_any_host=True) to prevent Host-header confusion."
         )
+    env_token = os.environ.get("SUICUNE_GUARD_BEARER_TOKEN", "").strip()
+    if allow_non_loopback and not env_token:
+        raise ValueError("SUICUNE_GUARD_BEARER_TOKEN must be set when running with --allow-non-loopback.")
     try:
         from fastapi import FastAPI, Header, HTTPException, Request  # type: ignore
         import uvicorn  # type: ignore
     except ImportError as exc:
         raise ImportError("Loopback server requires optional extra: pip install -e '.[server]'") from exc
 
-    env_token = os.environ.get("SUICUNE_GUARD_BEARER_TOKEN", "").strip()
-    if allow_non_loopback and not env_token:
-        raise ValueError("SUICUNE_GUARD_BEARER_TOKEN must be set when running with --allow-non-loopback.")
     bearer_token = env_token if env_token else secrets.token_urlsafe(32)
     allowed_hosts = {f"{host}:{port}".lower(), f"[{host}]:{port}".lower(), f"127.0.0.1:{port}", f"localhost:{port}"}
     if allowed_host_headers:
