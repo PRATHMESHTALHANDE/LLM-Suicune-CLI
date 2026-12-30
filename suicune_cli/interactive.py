@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from suicune_cli.auto import _flag_unknown_cli_commands
+from suicune_cli.branding import detect_terminal_style, render_interactive_banner
 from suicune_cli.code_scanner import SKIP_DIRS, scan_code as _run_code_scan
 from suicune_cli.config import ConfigError, LoadedCatalogs, load_catalogs
 from suicune_cli.dashboard import write_dashboard
@@ -868,8 +869,20 @@ def run_interactive_session(
     else:
         mode_banner = "offline (keyword router; no provider configured)"
 
-    _emit(f"LLM-Suicune-CLI Interactive Mode (read-only) | target={target_path} | {mode_banner}")
-    _emit("Type 'help' for examples or 'quit' to exit.")
+    styled_banner: str | None = None
+    if output_fn is print and prompt is None:
+        style = detect_terminal_style()
+        styled_banner = render_interactive_banner(
+            target=str(target_path),
+            mode_banner=mode_banner,
+            sanitizer=_sanitize_terminal,
+            style=style,
+        )
+    if styled_banner is not None:
+        print(styled_banner)
+    else:
+        _emit(f"LLM-Suicune-CLI Interactive Mode (read-only) | target={target_path} | {mode_banner}")
+        _emit("Type 'help' for examples or 'quit' to exit.")
 
     def _handle_line(raw_line: str) -> bool:
         user_text = raw_line.strip()[:MAX_PROMPT_CHARS]
