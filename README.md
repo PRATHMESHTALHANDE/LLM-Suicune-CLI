@@ -59,7 +59,7 @@
 
 ## 💬 Interactive Terminal Mode (`suicune interactive`)
 
-Open a read-only interactive security console featuring a **zero-dependency gradient `SUICUNE` wordmark** (with optional HD PNG rendering via `SUICUNE_IMAGE=kitty|iterm2` in Kitty, WezTerm, or iTerm2, and clean plain fallback on `cp1252`, `NO_COLOR`, `CI`, or piped runs):
+Open a read-only interactive security console featuring the **animated `42×28` crystalline wolf mascot + gradient `SUICUNE` wordmark** (pure stdlib, ~0.45s slide-in on interactive TTYs; set `SUICUNE_NO_ANIM=1` for instant static banner, or `SUICUNE_IMAGE=kitty|iterm2` for opt-in HD PNG rendering in Kitty, WezTerm, or iTerm2, and clean plain fallback on `cp1252`, `NO_COLOR`, `CI`, or piped runs):
 
 ```powershell
 python -m suicune_cli interactive .              # Uses your configured LLM (Ollama, Gemini, OpenAI, etc.)

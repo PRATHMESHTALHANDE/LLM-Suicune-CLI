@@ -418,6 +418,25 @@ class TestInteractiveMode(unittest.TestCase):
             )
             self.assertTrue(any(f"target={repo2}" in o for o in outputs_st))
 
+    def test_greetings_and_capabilities_reply_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = _make_sample_repo(root)
+            inputs = iter(["Hi", "what can you do?", "hello there", "quit"])
+            outputs: list[str] = []
+            rc = run_interactive_session(
+                base_dir=REPO_ROOT,
+                target_path=repo,
+                out_dir=root / "g_out",
+                use_llm=False,
+                input_fn=lambda _p: next(inputs),
+                output_fn=outputs.append,
+            )
+            self.assertEqual(rc, 0)
+            joined = "\n".join(outputs)
+            self.assertIn("Here is what I can do right now:", joined)
+            self.assertNotIn("Could not map that request", joined)
+
     def test_cli_single_prompt_and_missing_explicit_config(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

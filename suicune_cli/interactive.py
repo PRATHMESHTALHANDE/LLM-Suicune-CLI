@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from suicune_cli.auto import _flag_unknown_cli_commands
-from suicune_cli.branding import detect_terminal_style, format_styled_block, render_interactive_banner, styled_prompt
+from suicune_cli.branding import detect_terminal_style, format_styled_block, play_startup_animation, render_interactive_banner, styled_prompt
 from suicune_cli.code_scanner import SKIP_DIRS, scan_code as _run_code_scan
 from suicune_cli.config import ConfigError, LoadedCatalogs, load_catalogs
 from suicune_cli.dashboard import write_dashboard
@@ -790,6 +790,50 @@ _ACTION_HANDLERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], tuple[str
 }
 
 
+_GREETING_WORDS = frozenset({"hi", "hello", "hey", "yo", "hola", "namaste", "sup"})
+
+
+def _is_greeting(text: str) -> bool:
+    low = re.sub(r"[^a-z\s]", "", (text or "").strip().lower()).strip()
+    if not low:
+        return False
+    if low in _GREETING_WORDS:
+        return True
+    return low in {"good morning", "good afternoon", "good evening", "hi there", "hello there", "hey there"}
+
+
+def _is_capabilities_question(text: str) -> bool:
+    low = (text or "").strip().lower()
+    return any(
+        p in low
+        for p in (
+            "what can you do",
+            "what do you do",
+            "who are you",
+            "how do i use",
+            "how does this work",
+            "what are your capabilities",
+            "help me get started",
+        )
+    )
+
+
+def _friendly_intro_text(target: Path, mode_banner: str) -> str:
+    return (
+        f"Hi! I'm your read-only AI security console for {target}.\n"
+        f"Mode: {mode_banner}\n"
+        "\n"
+        "Here is what I can do right now:\n"
+        "- Scan any folder for AI/security flaws  (try: scan this repo exclude tests)\n"
+        "- Switch repos mid-session               (try: scan \"C:\\path\\to\\repo\")\n"
+        "- Explain findings & what's safe/unsafe  (try: what is safe and not safe?)\n"
+        "- Give prioritized fix recommendations   (try: how to fix)\n"
+        "- Compare runs & check environment       (try: compare runs  |  doctor  |  verify)\n"
+        "\n"
+        "Note: I never modify your source files or send raw code/secrets to any LLM."
+    )
+
+
 def _help_text() -> str:
     return (
         "Allowed read-only actions: "
@@ -871,20 +915,29 @@ def run_interactive_session(
     else:
         mode_banner = "offline (keyword router; no provider configured)"
 
-    tty_style: dict[str, Any] = {"color_tier": "none", "unicode_ok": False, "width": 80}
-    styled_banner: str | None = None
+    tty_style: dict[str, Any] = {"color_tier": "none", "unicode_ok": False, "width": 80, "image_proto": None}
+    pretty = False
     if output_fn is print and prompt is None:
         tty_style = detect_terminal_style()
-        styled_banner = render_interactive_banner(
+        ran_anim = play_startup_animation(
             target=str(target_path),
             mode_banner=mode_banner,
             sanitizer=_sanitize_terminal,
             style=tty_style,
         )
-    pretty = styled_banner is not None
-    if styled_banner is not None:
-        print(styled_banner)
-    else:
+        if ran_anim:
+            pretty = True
+        else:
+            styled_banner = render_interactive_banner(
+                target=str(target_path),
+                mode_banner=mode_banner,
+                sanitizer=_sanitize_terminal,
+                style=tty_style,
+            )
+            if styled_banner is not None:
+                pretty = True
+                print(styled_banner)
+    if not pretty:
         _emit(f"LLM-Suicune-CLI Interactive Mode (read-only) | target={target_path} | {mode_banner}")
         _emit("Type 'help' for examples or 'quit' to exit.")
 
@@ -908,8 +961,19 @@ def run_interactive_session(
         if low in {"exit", "quit", "q"}:
             _emit("Exiting interactive session.")
             return False
+        if _is_greeting(user_text) or _is_capabilities_question(user_text):
+            intro = _friendly_intro_text(state["target_path"], mode_banner)
+            if pretty:
+                heading = "Hello!" if _is_greeting(user_text) else "What I Can Do"
+                print(format_styled_block(heading=heading, body=_sanitize_terminal(intro), kind="ok", style=tty_style))
+            else:
+                _emit(f"[DETERMINISTIC] {intro}")
+            return True
         if low in {"help", "?"}:
-            _emit(_help_text())
+            if pretty:
+                print(format_styled_block(heading="Help", body=_help_text(), kind="scan", style=tty_style))
+            else:
+                _emit(_help_text())
             return True
         if low == "status":
             last_s = state.get("last_summary")
@@ -938,7 +1002,19 @@ def run_interactive_session(
                 llm_fn=llm_fn,
             )
         if plan is None:
-            _emit("[DETERMINISTIC] Could not map that request to a read-only action. " + _help_text())
+            tip = (
+                "I'm not sure which check to run for that.\n"
+                "Try one of these:\n"
+                "- scan this repo exclude tests\n"
+                "- scan \"C:\\path\\to\\repo\"\n"
+                "- what is safe and what is not safe?\n"
+                "- explain the critical finding\n"
+                "- how to fix  |  compare runs  |  doctor  |  verify"
+            )
+            if pretty:
+                print(format_styled_block(heading="Need a hint?", body=tip, kind="warn", style=tty_style))
+            else:
+                _emit("[DETERMINISTIC] " + tip)
             _append_session_log(
                 state,
                 {

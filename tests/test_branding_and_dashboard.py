@@ -40,7 +40,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
             render_interactive_banner(target=".", mode_banner="offline", sanitizer=_sanitize_terminal, style={"color_tier": "none"})
         )
 
-        # Default wide truecolor renders clean 6-line SUICUNE wordmark (zero half-block pixel noise)
+        # Default wide truecolor renders baked 42x28 wolf beside shorter SUICUNE wordmark
         wide = render_interactive_banner(
             target=r"C:\my\repo",
             mode_banner="provider=ollama model=qwen2.5-coder:3b",
@@ -48,11 +48,22 @@ class TestBrandingAndDashboard(unittest.TestCase):
             style={"color_tier": "truecolor", "unicode_ok": True, "width": 100, "image_proto": None},
         )
         assert wide is not None
-        self.assertIn("███████╗", _sanitize_terminal(wide))
-        self.assertNotIn("48;2;", wide)
+        self.assertIn("█▀▀▀", _sanitize_terminal(wide))
+        self.assertIn("48;2;", wide)  # truecolor half-block background for baked mascot
         self.assertNotIn("\x1b_G", wide)
         self.assertNotIn("1337;File=", wide)
         self.assertIn("read-only", wide)
+
+        # Narrow unicode fallback renders wordmark only (no line wrap)
+        narrow_uni = render_interactive_banner(
+            target="C:/repo",
+            mode_banner="offline",
+            sanitizer=_sanitize_terminal,
+            style={"color_tier": "ansi256", "unicode_ok": True, "width": 60, "image_proto": None},
+        )
+        assert narrow_uni is not None
+        self.assertIn("█▀▀▀", _sanitize_terminal(narrow_uni))
+        self.assertNotIn("48;5;", narrow_uni)
 
         # Narrow ASCII fallback renders compact ASCII SUICUNE wordmark
         narrow = render_interactive_banner(
@@ -62,8 +73,70 @@ class TestBrandingAndDashboard(unittest.TestCase):
             style={"color_tier": "ansi256", "unicode_ok": False, "width": 58, "image_proto": None},
         )
         assert narrow is not None
-        self.assertIn("____", _sanitize_terminal(narrow))
+        self.assertIn("___", _sanitize_terminal(narrow))
         self.assertIn("read-only", narrow)
+
+        # Ultra-narrow fallback (<40 cols) renders minimal bold title
+        tiny = render_interactive_banner(
+            target="C:/repo",
+            mode_banner="offline",
+            sanitizer=_sanitize_terminal,
+            style={"color_tier": "ansi256", "unicode_ok": False, "width": 30, "image_proto": None},
+        )
+        assert tiny is not None
+        self.assertIn("SUICUNE", _sanitize_terminal(tiny))
+        self.assertNotIn("___", _sanitize_terminal(tiny))
+
+    def test_startup_animation_cursor_restore_and_opt_out(self) -> None:
+        from suicune_cli.branding import play_startup_animation
+
+        chunks: list[str] = []
+        sleeps: list[float] = []
+        ran = play_startup_animation(
+            target=".",
+            mode_banner="offline",
+            sanitizer=_sanitize_terminal,
+            style={"color_tier": "truecolor", "unicode_ok": True, "width": 100, "image_proto": None},
+            env={},
+            write_fn=chunks.append,
+            sleep_fn=sleeps.append,
+        )
+        self.assertTrue(ran)
+        joined = "".join(chunks)
+        self.assertIn("\x1b[?25l", joined)
+        self.assertIn("\x1b[?25h", joined)
+        self.assertIn("48;2;", joined)
+        self.assertGreater(len(sleeps), 0)
+
+        # Opt-out via SUICUNE_NO_ANIM=1 skips animation
+        skipped = play_startup_animation(
+            target=".",
+            mode_banner="offline",
+            sanitizer=_sanitize_terminal,
+            style={"color_tier": "truecolor", "unicode_ok": True, "width": 100, "image_proto": None},
+            env={"SUICUNE_NO_ANIM": "1"},
+            write_fn=chunks.append,
+            sleep_fn=sleeps.append,
+        )
+        self.assertFalse(skipped)
+
+        # Cursor is ALWAYS restored even if KeyboardInterrupt fires mid-animation
+        int_chunks: list[str] = []
+
+        def _interrupt(_s: float) -> None:
+            raise KeyboardInterrupt()
+
+        with self.assertRaises(KeyboardInterrupt):
+            play_startup_animation(
+                target=".",
+                mode_banner="offline",
+                sanitizer=_sanitize_terminal,
+                style={"color_tier": "truecolor", "unicode_ok": True, "width": 100, "image_proto": None},
+                env={},
+                write_fn=int_chunks.append,
+                sleep_fn=_interrupt,
+            )
+        self.assertIn("\x1b[?25h", "".join(int_chunks))
 
     def test_opt_in_kitty_and_iterm2_inline_png(self) -> None:
         self.assertEqual(
@@ -94,7 +167,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
             )
             assert out_k is not None
             self.assertIn("\x1b_Gf=100,a=T,", out_k)
-            self.assertIn("███████╗", _sanitize_terminal(out_k))
+            self.assertIn("█▀▀▀", _sanitize_terminal(out_k))
 
             out_i = render_interactive_banner(
                 target=".",
@@ -116,7 +189,7 @@ class TestBrandingAndDashboard(unittest.TestCase):
             )
             assert out_miss is not None
             self.assertNotIn("\x1b_G", out_miss)
-            self.assertIn("███████╗", _sanitize_terminal(out_miss))
+            self.assertIn("█▀▀▀", _sanitize_terminal(out_miss))
 
         # Dynamic OSC/CSI injection in target_path must be stripped
         dirty = render_interactive_banner(
