@@ -317,6 +317,107 @@ class TestInteractiveMode(unittest.TestCase):
             self.assertIn("sc_code_exec_sink", joined)
             self.assertIn("In-session code scan diff", joined)
 
+    def test_set_target_and_grounded_qa_with_llm(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo1 = _make_sample_repo(root)
+            repo2 = root / "clean_repo"
+            repo2.mkdir()
+            (repo2 / "safe.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+            out_dir = root / "qa_out"
+
+            qa_prompts: list[str] = []
+
+            def _mock_llm(_cfg, msgs):
+                combined = "\n".join(m["content"] for m in msgs)
+                if "Redacted Scan Summary:" in combined:
+                    qa_prompts.append(combined)
+                    return "SQL and eval sinks failed; note static PASS does not prove zero vulnerabilities."
+                user_part = msgs[-1]["content"].split("User request:", 1)[-1].lower()
+                if "what is safe" in user_part:
+                    return json.dumps({"action": "answer_question", "args": {}, "reply": "Reviewing scan results."})
+                return json.dumps({"action": "scan_code", "args": {}, "reply": "Scanning."})
+
+            inputs = iter(
+                [
+                    "scan this repo",
+                    "what is safe and what is not safe?",
+                    f'scan "{repo2}"',
+                    "scan this repo",
+                    "what is safe and what is not safe?",
+                    "quit",
+                ]
+            )
+            outputs: list[str] = []
+            rc = run_interactive_session(
+                base_dir=REPO_ROOT,
+                target_path=repo1,
+                out_dir=out_dir,
+                provider_cfg={"provider": "mock"},
+                use_llm=True,
+                input_fn=lambda _p: next(inputs),
+                output_fn=outputs.append,
+                llm_fn=_mock_llm,
+            )
+            self.assertEqual(rc, 0)
+            joined = "\n".join(outputs)
+            self.assertIn("Switched target to:", joined)
+            self.assertIn("[DETERMINISTIC:answer_question]", joined)
+            self.assertIn("[LLM ADVISORY]", joined)
+            self.assertIn("SQL and eval sinks failed", joined)
+            self.assertIn("Score: 100/100", joined)
+            # Zero raw source code sent to Q&A LLM
+            self.assertEqual(len(qa_prompts), 2)
+            self.assertNotIn("SELECT * FROM users", qa_prompts[0])
+            self.assertNotIn("def add(a, b)", qa_prompts[1])
+
+    def test_set_target_rejects_missing_unc_and_updates_status(self) -> None:
+        with self.assertRaises(ValueError):
+            validate_plan_object({"action": "set_target", "args": {"path": ""}})
+        with self.assertRaises(ValueError):
+            validate_plan_object({"action": "set_target", "args": {"path": "bad\x00path"}})
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = _make_sample_repo(root)
+            repo2 = root / "other_repo"
+            repo2.mkdir()
+            (repo2 / "ok.py").write_text("x = 1\n", encoding="utf-8")
+
+            outputs: list[str] = []
+            rc = run_interactive_session(
+                base_dir=REPO_ROOT,
+                target_path=repo,
+                out_dir=root / "t_out",
+                use_llm=False,
+                prompt=f'target "{root / "does_not_exist"}"',
+                output_fn=outputs.append,
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(any("does not exist" in o for o in outputs))
+
+            outputs_unc: list[str] = []
+            run_interactive_session(
+                base_dir=REPO_ROOT,
+                target_path=repo,
+                out_dir=root / "u_out",
+                use_llm=False,
+                prompt=r"scan \\attacker.invalid\share",
+                output_fn=outputs_unc.append,
+            )
+            self.assertTrue(any("UNC/network" in o for o in outputs_unc))
+
+            inputs_st = iter([f'scan "{repo2}" exclude tests', "status", "quit"])
+            outputs_st: list[str] = []
+            run_interactive_session(
+                base_dir=REPO_ROOT,
+                target_path=repo,
+                out_dir=root / "s_out",
+                use_llm=False,
+                input_fn=lambda _p: next(inputs_st),
+                output_fn=outputs_st.append,
+            )
+            self.assertTrue(any(f"target={repo2}" in o for o in outputs_st))
+
     def test_cli_single_prompt_and_missing_explicit_config(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

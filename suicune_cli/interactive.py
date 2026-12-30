@@ -29,6 +29,8 @@ DEFAULT_INTERACTIVE_TIMEOUT_S = 60.0
 MAX_PROMPT_CHARS = 4000
 MAX_LLM_OUTPUT_CHARS = 8192
 MAX_REPLY_CHARS = 600
+MAX_QA_REPLY_CHARS = 1800
+MAX_PATH_CHARS = 1024
 MAX_JSON_DEPTH = 8
 MAX_LOG_ENTRIES = 200
 MAX_PLAN_RETRIES = 1
@@ -36,8 +38,10 @@ MAX_PLAN_RETRIES = 1
 ALLOWED_ACTIONS = frozenset(
     {
         "scan_code",
+        "set_target",
         "advise",
         "explain_finding",
+        "answer_question",
         "history_list",
         "diff_runs",
         "doctor",
@@ -47,8 +51,10 @@ ALLOWED_ACTIONS = frozenset(
 
 ACTION_ALLOWED_ARGS: dict[str, frozenset[str]] = {
     "scan_code": frozenset({"exclude_tests"}),
+    "set_target": frozenset({"path"}),
     "advise": frozenset(),
     "explain_finding": frozenset({"detector_id", "severity", "query"}),
+    "answer_question": frozenset(),
     "history_list": frozenset(),
     "diff_runs": frozenset({"baseline_id", "current_id"}),
     "doctor": frozenset(),
@@ -75,7 +81,7 @@ _GENERIC_KV_SECRET_RE = re.compile(
     r"(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*([:=])\s*['\"]?[^\s'\"]{6,}['\"]?"
 )
 _MD_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
-_DET_SPOOF_RE = re.compile(r"\[(?:DETERMINISTIC(?::[a-z_]+)?|LLM ADVISORY|ROUTER)\]", re.IGNORECASE)
+_DET_SPOOF_RE = re.compile(r"\[(?:DETERMINISTIC(?::[^\]]*)?|LLM ADVISORY|ROUTER)\]", re.IGNORECASE)
 
 
 def _sanitize_terminal(text: str) -> str:
@@ -215,6 +221,14 @@ def validate_plan_object(obj: Any) -> dict[str, Any]:
     clean_args: dict[str, Any] = {}
     if action == "scan_code" and raw_args.get("exclude_tests") is not None:
         clean_args["exclude_tests"] = _validate_bool_arg(raw_args["exclude_tests"], "exclude_tests")
+    elif action == "set_target":
+        raw_p = raw_args.get("path")
+        if not isinstance(raw_p, str) or not raw_p.strip():
+            raise ValueError("set_target requires a non-empty string 'path'")
+        p_str = raw_p.strip().strip('"').strip("'")
+        if "\x00" in p_str or len(p_str) > MAX_PATH_CHARS:
+            raise ValueError("Invalid target path")
+        clean_args["path"] = p_str
     elif action == "explain_finding":
         if "detector_id" in raw_args and raw_args["detector_id"] not in (None, ""):
             did = str(raw_args["detector_id"]).strip()
@@ -245,11 +259,82 @@ def validate_plan_object(obj: Any) -> dict[str, Any]:
     return {"action": action, "args": clean_args, "reply": reply}
 
 
+def _extract_inline_path(raw: str) -> str | None:
+    """Extract an explicit local path from commands like `scan C:\\repo`, `scan ~/repo`, or `target \"/a/b\"`."""
+    m = re.match(r"^(?:scan|target|cd|switch|open)\s+(.+)$", (raw or "").strip(), re.IGNORECASE)
+    if not m:
+        return None
+    rest = m.group(1).strip()
+    if rest.startswith(('"', "'")):
+        q = rest[0]
+        qm = re.match(rf"{re.escape(q)}([^{re.escape(q)}]+){re.escape(q)}(?:\s+.*)?$", rest)
+        if qm:
+            cand = qm.group(1).strip()
+            if cand and "\x00" not in cand and len(cand) <= MAX_PATH_CHARS:
+                return cand
+        return None
+    if re.match(r"^(?:[A-Za-z]:[\\/]|~[\\/]|\\\\|/|\\|\.\.?[\\/])", rest) and "\x00" not in rest and len(rest) <= MAX_PATH_CHARS:
+        return rest
+    return None
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    isj = getattr(os.path, "isjunction", None)
+    if callable(isj):
+        try:
+            return bool(isj(path))
+        except OSError:
+            return False
+    return False
+
+
+def _validate_target_path(raw_path: str, session_dir: Path) -> Path:
+    """Validate a new target repo path (blocks UNC, symlink/junction ancestors, and unskipped self-scans)."""
+    if not raw_path or "\x00" in raw_path or len(raw_path) > MAX_PATH_CHARS:
+        raise ConfigError("Invalid target path.")
+    if raw_path.startswith(("\\\\", "//")) or Path(raw_path).drive.startswith("\\\\"):
+        raise ConfigError(f"Refusing UNC/network target path: {raw_path}")
+    p = Path(raw_path).expanduser()
+    # Check every ancestor component (relative paths walk from '.', absolute paths walk from root/drive)
+    if _is_link_or_junction(p):
+        raise ConfigError(f"Refusing symlink target path: {p}")
+    cur = Path(p.anchor) if p.is_absolute() else Path(".")
+    start_parts = p.parts[1:] if p.is_absolute() else p.parts
+    for part in start_parts:
+        cur = cur / part
+        if _is_link_or_junction(cur):
+            raise ConfigError(f"Refusing symlink/junction component in target path: {cur}")
+    if not p.exists():
+        raise ConfigError(f"Target path does not exist: {p}")
+    if not (p.is_dir() or p.is_file()):
+        raise ConfigError(f"Target path must be a file or directory: {p}")
+    resolved_target = p.resolve(strict=False)
+    resolved_out = session_dir.resolve(strict=False)
+    if resolved_out == resolved_target:
+        raise ConfigError("Target path must not be the same directory as --out-dir.")
+    try:
+        rel_parts = resolved_out.relative_to(resolved_target).parts
+    except ValueError:
+        rel_parts = ()
+    if rel_parts and rel_parts[0] not in SKIP_DIRS:
+        raise ConfigError(
+            f"Session --out-dir ({session_dir}) is inside target under unskipped dir '{rel_parts[0]}'. "
+            "Restart with --out-dir outside the target or under suicune_out/interactive."
+        )
+    return p
+
+
 def keyword_fallback_plan(user_text: str) -> dict[str, Any] | None:
     """Deterministic intent router ordered by specificity; returns None for chatter."""
-    low = (user_text or "").strip().lower()
+    raw = (user_text or "").strip()
+    low = raw.lower()
     if not low:
         return None
+    inline_path = _extract_inline_path(raw)
+    if inline_path is not None:
+        return {"action": "set_target", "args": {"path": inline_path}, "reply": "Switching target path."}
     if any(k in low for k in ("verify", "manifest", "integrity", "tamper")):
         return {"action": "verify", "args": {}, "reply": "Checking MANIFEST.sha256 integrity."}
     if any(k in low for k in ("doctor", "environment", "optional extra", "check setup", "extras")):
@@ -258,6 +343,8 @@ def keyword_fallback_plan(user_text: str) -> dict[str, Any] | None:
         return {"action": "history_list", "args": {}, "reply": "Listing saved run snapshots."}
     if any(k in low for k in ("diff", "compare", "regress", "better", "worse", "changed since")):
         return {"action": "diff_runs", "args": {}, "reply": "Comparing available runs."}
+    if any(k in low for k in ("what is safe", "what's safe", "not safe", "is it safe", "is this safe", "safe or not", "overall risk", "summarize", "summary")):
+        return {"action": "answer_question", "args": {}, "reply": "Answering based on the latest scan summary."}
     if any(k in low for k in ("explain", "why did", "detail", "tell me about", "what is sc_", "what is det_")):
         args: dict[str, Any] = {}
         m_rule = re.search(r"\b((?:sc|det)_[a-z0-9_]+)\b", low)
@@ -311,8 +398,10 @@ def _build_planner_messages(
         "You are an intent router for LLM-Suicune-CLI. "
         "Select EXACTLY ONE action from this closed list:\n"
         "- scan_code (args: optional {\"exclude_tests\": true|false})\n"
+        "- set_target (args: {\"path\": \"<local repo path>\"})\n"
         "- advise (args: {})\n"
         "- explain_finding (args: optional {\"detector_id\": \"...\", \"severity\": \"critical|high|medium|low\", \"query\": \"word\"})\n"
+        "- answer_question (args: {} -- use for follow-up Q&A like 'what is safe and not safe?', 'which risk is worst?', 'explain simply')\n"
         "- history_list (args: {})\n"
         "- diff_runs (args: optional {\"baseline_id\": \"...\", \"current_id\": \"...\"})\n"
         "- doctor (args: {})\n"
@@ -398,6 +487,136 @@ def _ensure_scan(state: dict[str, Any], *, exclude_tests: bool | None = None) ->
     if len(state["session_scans"]) > 10:
         state["session_scans"] = state["session_scans"][-10:]
     return summary, findings
+
+
+def _build_qa_context(state: dict[str, Any]) -> dict[str, Any]:
+    """Build strictly redacted metadata-only Q&A context (zero raw source or filenames)."""
+    last_sum = state.get("last_summary")
+    last_findings = state.get("last_findings") or []
+    last_disc = state.get("last_discovery") or {}
+    cats: LoadedCatalogs = state["catalogs"]
+
+    rule_counts: dict[str, dict[str, Any]] = {}
+    for rec in last_findings:
+        if rec.get("status") != "FAIL":
+            continue
+        did = str(rec.get("detector_id", "unknown"))
+        if not _SAFE_ID_RE.match(did):
+            continue
+        entry = rule_counts.setdefault(
+            did,
+            {
+                "detector_id": did,
+                "severity": str(rec.get("severity", "medium")).lower(),
+                "count": 0,
+                "title": str(cats.remediations.get(did, {}).get("title", f"Rule {did}"))[:140],
+                "top_fixes": [str(c)[:160] for c in (cats.remediations.get(did, {}).get("fix_controls") or [])[:2]],
+            },
+        )
+        entry["count"] += 1
+
+    sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    top_failed = sorted(
+        rule_counts.values(), key=lambda x: (sev_rank.get(x["severity"], 9), -x["count"], x["detector_id"])
+    )[:12]
+
+    return {
+        "posture_score": last_sum.get("posture_score") if isinstance(last_sum, dict) else None,
+        "grade": last_sum.get("grade") if isinstance(last_sum, dict) else None,
+        "counts": last_sum.get("counts") if isinstance(last_sum, dict) else {},
+        "active_fails_by_severity": last_sum.get("active_fails_by_severity") if isinstance(last_sum, dict) else {},
+        "files_scanned": last_disc.get("files_scanned", 0),
+        "detected_sdks": list(last_disc.get("detected_sdks") or [])[:12],
+        "failed_rules": top_failed,
+        "scope_note": "Static rules check Python AST and regex patterns (sc_*); PASS does not prove zero vulnerabilities.",
+    }
+
+
+def _exec_set_target(state: dict[str, Any], args: dict[str, Any]) -> tuple[str, str]:
+    new_path = _validate_target_path(str(args.get("path", "")), state["session_dir"])
+    state["target_path"] = new_path
+    state["last_summary"] = None
+    state["last_findings"] = []
+    state["last_discovery"] = None
+    state["last_remediation"] = []
+    state["session_scans"] = []
+    return (
+        f"Switched target to: {new_path}\n"
+        "Previous in-session scan state cleared. Ask 'scan this repo' (or 'scan exclude tests') to scan it.",
+        f"target_changed={new_path.name[:40]}",
+    )
+
+
+def _exec_answer_question(state: dict[str, Any], _args: dict[str, Any]) -> tuple[str, str]:
+    if state.get("last_summary") is None:
+        return (
+            "No scan results yet for the current target. Type 'scan this repo' (or 'scan <path>') first, "
+            "then ask any follow-up question.",
+            "qa=no_scan",
+        )
+    ctx = _build_qa_context(state)
+    c = ctx.get("counts") or {}
+    sev = ctx.get("active_fails_by_severity") or {}
+    failed_rules = ctx.get("failed_rules") or []
+
+    det_lines = [
+        f"Latest scan: score={ctx['posture_score']}/100 grade={ctx['grade']} "
+        f"files={ctx['files_scanned']} PASS={c.get('PASS', 0)} FAIL={c.get('FAIL', 0)}",
+        f"Failures by severity: CRITICAL={sev.get('critical', 0)} HIGH={sev.get('high', 0)} "
+        f"MEDIUM={sev.get('medium', 0)} LOW={sev.get('low', 0)}",
+        "Scope note: Static rules check Python AST and regex patterns (sc_*); PASS does not prove zero vulnerabilities.",
+    ]
+    if not failed_rules:
+        det_lines.append("What looks clean: No static sc_* rules failed in this scan.")
+    else:
+        det_lines.append("Not safe (top failing rules):")
+        for fr in failed_rules[:5]:
+            det_lines.append(f"  - [{fr['severity'].upper()}] {fr['detector_id']} ({fr['count']}x): {fr['title']}")
+
+    # Grounded LLM advisory answer when a provider or injected llm_fn is active
+    user_q = state.get("_current_user_text", "")
+    provider_cfg = state.get("provider_cfg")
+    llm_fn = state.get("llm_fn")
+    use_llm = bool(state.get("use_llm"))
+    if use_llm and (provider_cfg is not None or llm_fn is not None) and user_q:
+        scrubbed_q = _scrub_prompt_for_llm(user_q, state["hmac_key"])
+        sys_p = (
+            "You are a defensive AI security advisor for LLM-Suicune-CLI. "
+            "Answer the user's question clearly and concisely using ONLY the HMAC-redacted scan summary below. "
+            "Distinguish clearly between what had zero static findings vs. what failed, "
+            "and ALWAYS state that static PASS does not prove zero vulnerabilities. "
+            "Never invent scores, grades, file paths, or unknown Suicune CLI commands."
+        )
+        msgs = [
+            {
+                "role": "user",
+                "content": (
+                    f"Redacted Scan Summary:\n{json.dumps(ctx, indent=2)}\n\n"
+                    f"User Question:\n<<<\n{scrubbed_q}\n>>>"
+                ),
+            }
+        ]
+        eff_cfg = provider_cfg or {"provider": "mock"}
+        eff_timeout = max(5.0, min(300.0, float(state.get("timeout_s", DEFAULT_INTERACTIVE_TIMEOUT_S))))
+        try:
+            if llm_fn is not None:
+                ans_raw = llm_fn(eff_cfg, [{"role": "system", "content": sys_p}, *msgs])
+            else:
+                ans_raw = call_configured_provider(eff_cfg, msgs, system_prompt=sys_p, timeout_s=eff_timeout)
+            ans = _sanitize_terminal(str(ans_raw or ""))
+            ans = _DET_SPOOF_RE.sub("[NOTE]", ans).strip()[:MAX_QA_REPLY_CHARS]
+            if ans:
+                det_lines.extend(["", "[LLM ADVISORY]", ans])
+                bad_cmds = _flag_unknown_cli_commands(ans)
+                if bad_cmds:
+                    det_lines.append(f"[NOTE] Ignoring unknown command reference(s): {', '.join(bad_cmds)}")
+                return "\n".join(det_lines), "qa=llm_answered"
+        except Exception as exc:
+            err_s = _scrub_prompt_for_llm(str(exc), state["hmac_key"])[:120]
+            det_lines.append(f"\n[NOTE] LLM answer skipped (deterministic summary shown above): {err_s}")
+            return "\n".join(det_lines), "qa=llm_error"
+
+    return "\n".join(det_lines), "qa=deterministic_summary"
 
 
 def _exec_scan_code(state: dict[str, Any], args: dict[str, Any]) -> tuple[str, str]:
@@ -557,8 +776,10 @@ def _exec_verify(state: dict[str, Any], _args: dict[str, Any]) -> tuple[str, str
 
 _ACTION_HANDLERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], tuple[str, str]]] = {
     "scan_code": _exec_scan_code,
+    "set_target": _exec_set_target,
     "advise": _exec_advise,
     "explain_finding": _exec_explain_finding,
+    "answer_question": _exec_answer_question,
     "history_list": _exec_history_list,
     "diff_runs": _exec_diff_runs,
     "doctor": _exec_doctor,
@@ -571,7 +792,9 @@ def _help_text() -> str:
         "Allowed read-only actions: "
         + ", ".join(sorted(ALLOWED_ACTIONS))
         + "\nSession commands: help, status, quit"
-        + "\nExamples: 'scan this repo', 'explain the critical sql finding', 'how to fix', 'compare runs', 'doctor', 'verify'"
+        + "\nExamples: 'scan C:\\path\\to\\repo', 'scan this repo exclude tests', "
+        "'what is safe and what is not safe?', 'explain the critical sql finding', "
+        "'how to fix', 'compare runs', 'doctor', 'verify'"
     )
 
 
@@ -616,6 +839,11 @@ def run_interactive_session(
         "session_dir": session_dir,
         "history_dir": eff_history,
         "catalogs": cats,
+        "provider_cfg": provider_cfg,
+        "use_llm": bool(use_llm),
+        "timeout_s": float(timeout_s),
+        "llm_fn": llm_fn,
+        "hmac_key": hmac_key,
         "default_exclude_tests": bool(exclude_tests),
         "last_summary": None,
         "last_findings": [],
@@ -624,6 +852,7 @@ def run_interactive_session(
         "session_scans": [],
         "log_entries": [],
         "turns": 0,
+        "_current_user_text": "",
     }
 
     def _emit(text: str) -> None:
@@ -657,21 +886,28 @@ def run_interactive_session(
             last_s = state.get("last_summary")
             score_txt = f"{last_s['posture_score']}/{last_s['grade']}" if isinstance(last_s, dict) else "none"
             _emit(
-                f"[DETERMINISTIC] target={target_path} mode={mode_banner} "
+                f"[DETERMINISTIC] target={state['target_path']} mode={mode_banner} "
                 f"last_scan={score_txt} turns={state['turns']} out_dir={session_dir}"
             )
             return True
 
         state["turns"] += 1
-        plan, source = plan_next_action(
-            user_text,
-            state,
-            provider_cfg=provider_cfg,
-            use_llm=use_llm,
-            timeout_s=timeout_s,
-            hmac_key=hmac_key,
-            llm_fn=llm_fn,
-        )
+        state["_current_user_text"] = user_text
+        # Deterministic shortcut for explicit path switches like `scan C:\repo` or `target "C:\my repo"`
+        inline_path = _extract_inline_path(user_text)
+        if inline_path is not None:
+            plan = {"action": "set_target", "args": {"path": inline_path}, "reply": "Switching target path."}
+            source = "shortcut"
+        else:
+            plan, source = plan_next_action(
+                user_text,
+                state,
+                provider_cfg=provider_cfg,
+                use_llm=use_llm,
+                timeout_s=timeout_s,
+                hmac_key=hmac_key,
+                llm_fn=llm_fn,
+            )
         if plan is None:
             _emit("[DETERMINISTIC] Could not map that request to a read-only action. " + _help_text())
             _append_session_log(
@@ -705,12 +941,21 @@ def run_interactive_session(
             short_summary = f"error={err_msg[:80]}"
             status = "error"
 
+        safe_args: dict[str, Any] = {}
+        for k, v in plan["args"].items():
+            if k == "path":
+                safe_args[k] = redact_evidence(Path(str(v)).name[:40], hmac_key=hmac_key, max_len=40)
+            elif isinstance(v, str):
+                safe_args[k] = redact_evidence(v, hmac_key=hmac_key, max_len=64)
+            else:
+                safe_args[k] = v
+
         _append_session_log(
             state,
             {
                 "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
                 "action": action,
-                "args": plan["args"],
+                "args": safe_args,
                 "source": redact_evidence(source, hmac_key=hmac_key, max_len=64),
                 "status": status,
                 "summary": redact_evidence(short_summary, hmac_key=hmac_key, max_len=160),
